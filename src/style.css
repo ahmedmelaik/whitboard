@@ -96,11 +96,10 @@ select, input, textarea { font-family: inherit; font-size: inherit; color: inher
 .sep { width: 1px; height: 22px; background: var(--edge-top); opacity: .6; margin: 0 6px; }
 .lbl { color: var(--muted); margin-inline-end: 6px; }
 .brand { display: flex; align-items: center; margin-inline-end: 6px; }
-.logo {
-  width: 30px; height: 30px; border-radius: 10px; background: var(--accent-grad);
-  box-shadow: 0 0 18px rgba(181, 156, 255, .55); position: relative;
-}
-.logo::after { content: ""; position: absolute; inset: 8px 7px; border-radius: 3px; border: 2px solid var(--on-accent); opacity: .85; }
+.brand { gap: 8px; }
+.logo { width: 32px; height: 32px; border-radius: 9px; box-shadow: 0 0 18px rgba(123, 79, 230, .55); }
+.brand-name { font-weight: 700; font-size: 15px; letter-spacing: .3px; white-space: nowrap; direction: ltr; }
+.save-state { font-size: 11.5px; color: var(--muted); margin-inline-start: 6px; white-space: nowrap; min-width: 70px; }
 .btn {
   display: inline-flex; align-items: center; gap: 6px;
   border: 1px solid transparent; background: transparent;
@@ -271,3 +270,33 @@ body.present #exitPresent { display: block !important; }
   border: 1.5px dashed #8c7af2; background: rgba(255, 255, 255, .35); outline: none; padding: 0 2px;
   font-family: "Ubuntu", "Noto Kufi Arabic", sans-serif; line-height: 1.25; white-space: pre;
 }
+
+/* ===== الهيستوري ===== */
+.history-dialog { width: 1040px; max-width: calc(100vw - 40px); height: calc(100vh - 60px); display: flex; flex-direction: column; }
+.hist-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.hist-head h2 { margin: 0; flex-shrink: 0; }
+.hist-head .count { color: var(--muted); font-size: 14px; font-weight: 500; }
+#histSearch { flex: 1; padding: 8px 12px; border-radius: 11px; border: 1px solid var(--field-border); background: var(--field); }
+#histSearch:focus { outline: none; border-color: var(--accent); }
+.hist-grid { flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; align-content: start; padding: 4px; }
+.hcard { background: var(--field); border: 1px solid var(--edge); border-radius: 14px; padding: 8px; display: flex; flex-direction: column; gap: 6px; transition: box-shadow .15s, border-color .15s; }
+.hcard:hover { border-color: var(--accent); box-shadow: 0 0 16px rgba(181, 156, 255, .25); }
+.hcard.current { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 18px rgba(181, 156, 255, .3); }
+.hthumb { aspect-ratio: 1 / 1.1; border-radius: 9px; overflow: hidden; background: #fff; cursor: pointer; display: flex; align-items: flex-start; justify-content: center; position: relative; }
+.hthumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.hthumb .badge { position: absolute; top: 6px; inset-inline-start: 6px; background: var(--accent-grad); color: var(--on-accent); font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 20px; }
+.hname { width: 100%; font-weight: 700; font-size: 13.5px; border: 1px solid transparent; background: transparent; border-radius: 8px; padding: 4px 6px; }
+.hname:hover, .hname:focus { border-color: var(--field-border); background: var(--field); outline: none; }
+.hmeta { font-size: 11px; color: var(--muted); line-height: 1.7; padding: 0 6px; }
+.hbtns { display: flex; gap: 6px; }
+.hbtns .btn { flex: 1; justify-content: center; padding: 6px; border: 1px solid var(--edge); }
+.hbtns .btn.icon { flex: 0 0 auto; }
+.hist-empty { grid-column: 1 / -1; text-align: center; color: var(--muted); padding: 60px 0; }
+
+/* ===== الباك أب ===== */
+.big-opt { width: 100%; display: flex; align-items: center; gap: 14px; text-align: start; padding: 14px 16px; margin-top: 10px; border-radius: 14px; border: 1px solid var(--edge); background: var(--field); }
+.big-opt:hover { border-color: var(--accent); background: var(--accent-soft); }
+.big-opt svg { width: 28px; height: 28px; color: var(--accent); }
+.big-opt b { display: block; font-size: 15px; margin-bottom: 2px; }
+.big-opt small { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.save-state[data-state=error] { color: #ff7a8a; font-weight: 700; }

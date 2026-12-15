@@ -24,7 +24,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: false
       - uses: actions/upload-artifact@v4
         with:
-          name: Whiteboard-Windows
+          name: BAM-Board-Windows
           path: |
             dist/*.exe
       - name: Publish release (tags only)

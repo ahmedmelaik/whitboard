@@ -22,7 +22,8 @@ const PAGE_COLORS = [
   ['#e7f6ee', 'نعناعي'], ['#fdeef3', 'وردي'], ['#efeafd', 'لافندر'], ['#eceff3', 'رمادي فاتح'],
   ['#1f4a37', 'سبورة خضرا'], ['#1c1f24', 'سبورة سودا'], ['#1b2238', 'كحلي'], ['#221a3d', 'بنفسجي غامق'],
 ];
-const AUTOSAVE_KEY = 'wb-autosave-v1';
+const AUTOSAVE_KEY = 'wb-autosave-v1'; // القديم (قبل الهيستوري)
+const LAST_KEY = 'bam-last-board';
 const SETTINGS_KEY = 'wb-settings-v1';
 const FONT = '"Ubuntu", "Noto Kufi Arabic", "Segoe UI", Tahoma, sans-serif';
 
@@ -1618,29 +1619,95 @@ function redo() {
   changed();
 }
 
-let saveTimer = 0;
-function changed() {
+/* =========================================================
+   مخزن السبورات (حفظ تلقائي لكل سبورة لوحدها)
+   ========================================================= */
+
+// في Electron بنحفظ ملفات على الجهاز، وفي المتصفح بنستخدم localStorage
+const localStore = {
+  async list() { try { return JSON.parse(localStorage.getItem('bam-index')) || []; } catch { return []; } },
+  async load(id) { return localStorage.getItem('bam-board-' + id); },
+  async save(meta, text) {
+    localStorage.setItem('bam-board-' + meta.id, text);
+    const idx = (await this.list()).filter((m) => m.id !== meta.id);
+    idx.push(meta);
+    localStorage.setItem('bam-index', JSON.stringify(idx));
+    return true;
+  },
+  async meta(meta) {
+    const idx = await this.list();
+    const i = idx.findIndex((m) => m.id === meta.id);
+    if (i >= 0) idx[i] = { ...idx[i], ...meta };
+    localStorage.setItem('bam-index', JSON.stringify(idx));
+    return true;
+  },
+  async remove(id) {
+    localStorage.removeItem('bam-board-' + id);
+    localStorage.setItem('bam-index', JSON.stringify((await this.list()).filter((m) => m.id !== id)));
+    return true;
+  },
+};
+const store = (window.native && window.native.store) || localStore;
+
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const fmtDate = (t, withTime = true) => new Intl.DateTimeFormat('ar-EG-u-nu-latn', withTime
+  ? { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' }
+  : { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(t));
+const defaultName = (t) => 'سبورة ' + fmtDate(t);
+
+let saveTimer = 0, dirty = false, saving = null;
+function changed(save = true) {
   $('[data-action=undo]').disabled = !S.undo.length;
   $('[data-action=redo]').disabled = !S.redo.length;
+  if (!save) return;
+  dirty = true;
+  setSaveState('saving');
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(autosave, 800);
+  saveTimer = setTimeout(saveCurrent, 800);
+}
+
+function setSaveState(st) {
+  const el = $('#saveState');
+  if (!el) return;
+  el.dataset.state = st;
+  el.textContent = st === 'saving' ? 'بيتحفظ...' : st === 'error' ? 'الحفظ فشل!' : 'اتحفظ ✓';
 }
 
 function serialize() {
   return {
-    app: 'whiteboard', v: 2, name: S.name, mode: S.mode,
+    app: 'bam-board', v: 3, id: S.boardId, name: S.name, created: S.created, updated: S.updated, mode: S.mode,
     pages: S.pages.map((p) => ({ name: p.name, paper: p.paper, color: p.color, orient: p.orient, objects: p.objects })),
   };
 }
 
-let autosaveWarned = false;
-function autosave() {
-  try {
-    localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(serialize()));
-  } catch (err) {
-    if (!autosaveWarned) { autosaveWarned = true; toast('السبورة كبيرة على الحفظ التلقائي — احفظها بزرار "حفظ"', 4000); }
-  }
+function boardThumb() {
+  const p = S.pages[0];
+  if (!p) return '';
+  try { return renderExport(p, 0.24, true).toDataURL('image/jpeg', 0.7); } catch { return ''; }
 }
+
+// بيحفظ السبورة الحالية فوراً (لو فيها تعديل)
+async function saveCurrent() {
+  clearTimeout(saveTimer);
+  if (!dirty) return saving;
+  if (saving) { await saving; if (!dirty) return; }
+  dirty = false;
+  S.updated = Date.now();
+  const meta = { id: S.boardId, name: S.name, created: S.created, updated: S.updated, pages: S.pages.length, thumb: boardThumb() };
+  saving = (async () => {
+    try {
+      await store.save(meta, JSON.stringify(serialize()));
+      if (!dirty) setSaveState('saved');
+    } catch (err) {
+      console.error(err);
+      dirty = true;
+      setSaveState('error');
+      toast('الحفظ التلقائي فشل: ' + (err.message || err), 4000);
+    } finally { saving = null; }
+  })();
+  return saving;
+}
+const flushSave = () => saveCurrent();
 
 function saveSettings() {
   const { tool, shape, color, size, eraserMode, pressureOn, sens, sim, penOnly, theme } = S;
@@ -1664,7 +1731,11 @@ function loadData(data) {
   for (const [, d] of dom) d.wrap.remove();
   dom.clear();
   S.pages = data.pages.map(normalizePage);
-  S.name = data.name || 'سبورة';
+  const now = Date.now();
+  S.boardId = data.id || newId();
+  S.created = data.created || now;
+  S.updated = data.updated || now;
+  S.name = data.name || defaultName(S.created);
   S.mode = data.mode === 'flip' ? 'flip' : 'continuous';
   S.cur = 0;
   S.undo = []; S.redo = [];
@@ -1674,11 +1745,22 @@ function loadData(data) {
   updateTitle();
   layout();
   fitZoom();
-  changed();
+  dirty = false;
+  changed(false);
+  setSaveState('saved');
+}
+
+// بيفتح سبورة جديدة أو ملف (بيحفظ اللي قبلها الأول)
+async function openBoardData(data, { fresh = false } = {}) {
+  await flushSave();
+  if (fresh) { data = { ...data, id: newId(), created: Date.now(), updated: Date.now() }; }
+  loadData(data);
+  if (fresh) { dirty = true; await saveCurrent(); }
+  localStorage.setItem(LAST_KEY, S.boardId);
 }
 
 function updateTitle() {
-  document.title = `${S.name} — السبورة البيضاء`;
+  document.title = `${S.name} — BAM Board`;
   if (window.native) window.native.setTitle(document.title);
 }
 
@@ -1827,40 +1909,239 @@ async function saveProject() {
   const bytes = new TextEncoder().encode(JSON.stringify(serialize()));
   const name = sanitize(S.name) || 'سبورة';
   const saved = await saveOne(name + '.board', [{ name: 'ملف سبورة', extensions: ['board'] }], bytes, 'application/json');
-  if (saved) toast('تم حفظ السبورة ✓');
+  if (saved) toast('تم حفظ نسخة من السبورة في ملف ✓');
+}
+
+// بيقرا ملف من الجهاز (Electron أو المتصفح)
+async function pickFile(accept, filters, title) {
+  if (window.native) {
+    const res = await window.native.openFile({ title, filters });
+    return res.ok ? res : null;
+  }
+  return new Promise((resolve) => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = accept;
+    inp.onchange = async () => {
+      const f = inp.files[0];
+      resolve(f ? { text: await f.text(), name: f.name.replace(/\.[^.]+$/, '') } : null);
+    };
+    inp.click();
+  });
+}
+
+async function openFileText(text, name) {
+  const data = JSON.parse(text);
+  if (data.app === 'bam-board-backup') return restoreBackupData(data);
+  if (!data.name) data.name = name;
+  // لو السبورة دي موجودة عندنا بنفتحها هي، غير كده بتتضاف كسبورة جديدة
+  const idx = data.id ? await store.list() : [];
+  const exists = data.id && idx.some((m) => m.id === data.id);
+  if (exists && data.id !== S.boardId) {
+    await flushSave();
+    const mine = idx.find((m) => m.id === data.id);
+    if ((data.updated || 0) > (mine.updated || 0)) { await openBoardData(data); dirty = true; await saveCurrent(); }
+    else await openBoard(data.id);
+  } else await openBoardData(data, { fresh: !exists });
+  toast('تم فتح السبورة');
 }
 
 async function openProject() {
   try {
-    if (window.native) {
-      const res = await window.native.openFile();
-      if (!res.ok) return;
-      const data = JSON.parse(res.text);
-      if (!data.name) data.name = res.name;
-      loadData(data);
-    } else {
-      const inp = document.createElement('input');
-      inp.type = 'file';
-      inp.accept = '.board,.json';
-      inp.onchange = async () => {
-        const f = inp.files[0];
-        if (!f) return;
-        try { loadData(JSON.parse(await f.text())); } catch { toast('الملف غير صالح'); }
-      };
-      inp.click();
-      return;
-    }
-    toast('تم فتح السبورة');
+    const f = await pickFile('.board,.json,.bambackup', [{ name: 'ملف سبورة', extensions: ['board', 'json'] }, { name: 'باك أب BAM Board', extensions: ['bambackup'] }], 'فتح سبورة');
+    if (f) await openFileText(f.text, f.name);
   } catch (err) {
+    console.error(err);
     toast('الملف غير صالح');
   }
 }
 
 async function newBoard() {
-  const hasContent = S.pages.some((p) => p.objects.length);
-  if (hasContent && !(await confirmDialog('تبدأ سبورة جديدة؟ السبورة الحالية هتتمسح (احفظها الأول لو عايزها).', 'سبورة جديدة'))) return;
+  await flushSave();
+  const hadContent = S.pages.some((p) => p.objects.length);
   const ref = curPage();
-  loadData({ name: 'سبورة جديدة', mode: S.mode, pages: [{ paper: ref ? ref.paper : 'plain', color: ref ? ref.color : '#ffffff', orient: 'portrait', objects: [] }] });
+  const now = Date.now();
+  loadData({ id: newId(), created: now, updated: now, name: defaultName(now), mode: S.mode, pages: [{ paper: ref ? ref.paper : 'plain', color: ref ? ref.color : '#ffffff', orient: 'portrait', objects: [] }] });
+  localStorage.setItem(LAST_KEY, S.boardId);
+  $('#historyModal').classList.add('hidden');
+  if (hadContent) toast('السبورة اللي فاتت اتحفظت في الهيستوري ✓', 2600);
+}
+
+async function openBoard(id) {
+  if (id === S.boardId) { $('#historyModal').classList.add('hidden'); return; }
+  await flushSave();
+  const text = await store.load(id);
+  if (!text) { toast('السبورة دي مش موجودة'); renderHistory(); return; }
+  try {
+    loadData(JSON.parse(text));
+    localStorage.setItem(LAST_KEY, S.boardId);
+    $('#historyModal').classList.add('hidden');
+  } catch { toast('ملف السبورة بايظ'); }
+}
+
+/* =========================================================
+   الهيستوري
+   ========================================================= */
+
+let histList = [];
+async function openHistory() {
+  await flushSave();
+  $('#histSearch').value = '';
+  $('#historyModal').classList.remove('hidden');
+  await renderHistory();
+}
+
+async function renderHistory() {
+  histList = (await store.list()).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const q = $('#histSearch').value.trim().toLowerCase();
+  const list = q ? histList.filter((m) => (m.name || '').toLowerCase().includes(q)) : histList;
+  $('#histCount').textContent = histList.length ? `(${histList.length})` : '';
+  const grid = $('#histGrid');
+  grid.innerHTML = '';
+  if (!list.length) {
+    grid.innerHTML = `<div class="hist-empty">${q ? 'مفيش سبورة بالاسم ده' : 'لسه مفيش سبورات محفوظة'}</div>`;
+    return;
+  }
+  for (const m of list) {
+    const card = document.createElement('div');
+    card.className = 'hcard' + (m.id === S.boardId ? ' current' : '');
+    card.dataset.id = m.id;
+    card.innerHTML = `
+      <div class="hthumb" title="افتح">${m.thumb ? `<img alt="">` : ''}${m.id === S.boardId ? '<span class="badge">مفتوحة دلوقتي</span>' : ''}</div>
+      <input class="hname" spellcheck="false" title="اضغط عشان تغيّر الاسم">
+      <div class="hmeta"></div>
+      <div class="hbtns">
+        <button class="btn icon ghost" data-h="rename" title="تغيير الاسم"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg></button>
+        <button class="btn icon ghost" data-h="del" title="حذف"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+      </div>`;
+    if (m.thumb) card.querySelector('img').src = m.thumb;
+    const inp = card.querySelector('.hname');
+    inp.value = m.name || defaultName(m.created || Date.now());
+    card.querySelector('.hmeta').textContent =
+      `اتعملت ${fmtDate(m.created || m.updated || Date.now())}` +
+      (m.updated && m.updated - (m.created || 0) > 60000 ? ` · آخر تعديل ${fmtDate(m.updated)}` : '') +
+      ` · ${m.pages || 1} ${(m.pages || 1) > 2 && (m.pages || 1) < 11 ? 'صفحات' : 'صفحة'}`;
+    card.querySelector('.hthumb').onclick = () => openBoard(m.id);
+    const commit = () => renameBoard(m, inp.value.trim());
+    inp.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') inp.blur();
+      if (e.key === 'Escape') { inp.value = m.name; inp.blur(); }
+    });
+    inp.addEventListener('blur', commit);
+    card.querySelector('[data-h=rename]').onclick = () => { inp.focus(); inp.select(); };
+    card.querySelector('[data-h=del]').onclick = () => deleteBoard(m);
+    grid.appendChild(card);
+  }
+}
+
+async function renameBoard(m, name) {
+  if (!name || name === m.name) return;
+  m.name = name;
+  if (m.id === S.boardId) {
+    S.name = name;
+    $('#docName').value = name;
+    updateTitle();
+    dirty = true;
+    await saveCurrent();
+  } else {
+    const text = await store.load(m.id);
+    if (text) {
+      const d = JSON.parse(text);
+      d.name = name;
+      await store.save({ ...m, name }, JSON.stringify(d));
+    } else await store.meta({ id: m.id, name });
+  }
+  toast('تم تغيير الاسم ✓');
+}
+
+async function deleteBoard(m) {
+  if (!(await confirmDialog(`تحذف "${m.name}" نهائياً؟ مش هتقدر ترجّعها (إلا لو عندك باك أب).`, 'حذف'))) return;
+  await store.remove(m.id);
+  if (m.id === S.boardId) {
+    const rest = (await store.list()).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    dirty = false;
+    if (rest.length) { S.boardId = null; await openBoard(rest[0].id); $('#historyModal').classList.remove('hidden'); }
+    else { S.boardId = null; S.pages = []; await newBoard(); $('#historyModal').classList.remove('hidden'); }
+  }
+  toast('اتحذفت');
+  renderHistory();
+}
+
+/* =========================================================
+   الباك أب
+   ========================================================= */
+
+async function openBackup() {
+  await flushSave();
+  const idx = await store.list();
+  $('#backupInfo').textContent = `${idx.length} سبورة في ملف واحد`;
+  $('#backupModal').classList.remove('hidden');
+}
+
+async function doBackup() {
+  await flushSave();
+  const idx = await store.list();
+  if (!idx.length) { toast('مفيش سبورات لسه'); return; }
+  const boards = [];
+  for (const m of idx) {
+    const text = await store.load(m.id);
+    if (!text) continue;
+    try { boards.push(JSON.parse(text)); } catch { /* ignore */ }
+  }
+  const backup = { app: 'bam-board-backup', v: 1, created: Date.now(), boards };
+  const d = new Date();
+  const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const bytes = new TextEncoder().encode(JSON.stringify(backup));
+  const saved = await saveOne(`BAM Board backup ${stamp}.bambackup`, [{ name: 'باك أب BAM Board', extensions: ['bambackup'] }], bytes, 'application/json');
+  if (saved) { $('#backupModal').classList.add('hidden'); toast(`تم الباك أب: ${boards.length} سبورة ✓`, 3000); }
+}
+
+async function doRestore() {
+  try {
+    const f = await pickFile('.bambackup,.json', [{ name: 'باك أب BAM Board', extensions: ['bambackup', 'json'] }], 'اختار ملف الباك أب');
+    if (!f) return;
+    const data = JSON.parse(f.text);
+    if (data.app !== 'bam-board-backup') {
+      if (Array.isArray(data.pages)) { await openFileText(f.text, f.name); $('#backupModal').classList.add('hidden'); return; }
+      throw new Error('bad');
+    }
+    await restoreBackupData(data);
+  } catch (err) {
+    console.error(err);
+    toast('ملف الباك أب غير صالح');
+  }
+}
+
+async function restoreBackupData(data) {
+  if (!Array.isArray(data.boards)) throw new Error('bad backup');
+  await flushSave();
+  const idx = await store.list();
+  let added = 0, updated = 0, same = 0;
+  for (const b of data.boards) {
+    if (!b || !Array.isArray(b.pages)) continue;
+    const id = b.id || newId();
+    const mine = idx.find((m) => m.id === id);
+    if (mine && (mine.updated || 0) >= (b.updated || 0)) { same++; continue; }
+    const created = b.created || b.updated || Date.now();
+    const board = { ...b, id, created, updated: b.updated || created, name: b.name || defaultName(created) };
+    let thumb = '';
+    try {
+      const pg = normalizePage(board.pages[0] || {});
+      thumb = renderExport(pg, 0.24, true).toDataURL('image/jpeg', 0.7);
+    } catch { /* ignore */ }
+    await store.save({ id, name: board.name, created, updated: board.updated, pages: board.pages.length, thumb }, JSON.stringify(board));
+    if (mine) updated++; else added++;
+    // لو السبورة المفتوحة اتحدّثت من الباك أب نعيد فتحها
+    if (id === S.boardId) { loadData(board); }
+  }
+  $('#backupModal').classList.add('hidden');
+  const parts = [];
+  if (added) parts.push(`${added} سبورة جديدة`);
+  if (updated) parts.push(`${updated} اتحدّثت`);
+  if (same) parts.push(`${same} موجودة أصلاً`);
+  toast('تم الاسترجاع: ' + (parts.join('، ') || 'مفيش حاجة'), 4000);
+  await openHistory();
 }
 
 /* =========================================================
@@ -2321,6 +2602,12 @@ function movePage(dir) {
 const actions = {
   'new': newBoard,
   'open': openProject,
+  'history': openHistory,
+  'close-history': () => $('#historyModal').classList.add('hidden'),
+  'backup': openBackup,
+  'close-backup': () => $('#backupModal').classList.add('hidden'),
+  'do-backup': doBackup,
+  'do-restore': doRestore,
   'save-project': saveProject,
   'export': openExport,
   'close-export': () => $('#exportModal').classList.add('hidden'),
@@ -2374,7 +2661,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-action]');
   if (b && actions[b.dataset.action]) actions[b.dataset.action]();
 });
-for (const id of ['#exportModal', '#templatesModal']) {
+for (const id of ['#exportModal', '#templatesModal', '#historyModal', '#backupModal']) {
   $(id).addEventListener('pointerdown', (e) => { if (e.target === $(id)) $(id).classList.add('hidden'); });
 }
 
@@ -2384,7 +2671,7 @@ document.addEventListener('keydown', (e) => {
   const code = e.code;
   if (e.ctrlKey || e.metaKey) {
     const map = {
-      KeyZ: e.shiftKey ? redo : undo, KeyY: redo, KeyS: saveProject, KeyO: openProject, KeyE: openExport, KeyN: newBoard,
+      KeyZ: e.shiftKey ? redo : undo, KeyY: redo, KeyS: saveProject, KeyO: openProject, KeyE: openExport, KeyN: newBoard, KeyH: openHistory,
       KeyD: () => selActions.dup(),
       KeyA: () => { if (S.tool !== 'select') setTool('select'); setSelection(curPage(), curPage().objects.filter((o) => !(o.type === 'stroke' && o.tool === 'eraser'))); },
     };
@@ -2395,9 +2682,11 @@ document.addEventListener('keydown', (e) => {
     else if (code === 'Digit0' || code === 'Numpad0') { e.preventDefault(); fitZoom(); }
     return;
   }
+  if (e.key === 'Escape' && typing && document.activeElement.id === 'histSearch') { $('#historyModal').classList.add('hidden'); return; }
   if (code === 'F11') { e.preventDefault(); togglePresent(); return; }
   if (typing) return;
-  for (const m of ['#exportModal', '#templatesModal']) {
+  if (!$('#confirmModal').classList.contains('hidden')) return;
+  for (const m of ['#historyModal', '#backupModal', '#exportModal', '#templatesModal']) {
     if (!$(m).classList.contains('hidden')) { if (e.key === 'Escape') $(m).classList.add('hidden'); return; }
   }
   if (e.key === 'Escape') {
@@ -2444,20 +2733,58 @@ function loadSettings() {
   return st;
 }
 
-function init() {
+async function init() {
   const st = loadSettings();
   drawRuler();
   drawProtractor();
   setColor(st.color || S.color);
   setSize(st.size || S.size);
+  const now = Date.now();
+  const blank = () => ({ id: newId(), created: now, updated: now, name: defaultName(now), pages: [{ paper: 'plain', color: '#ffffff', orient: 'portrait', objects: [] }] });
+
+  // نقل الحفظ التلقائي القديم (نسخة 1.1) للهيستوري
+  try {
+    const old = JSON.parse(localStorage.getItem(AUTOSAVE_KEY));
+    if (old && Array.isArray(old.pages) && old.pages.some((p) => p.objects && p.objects.length)) {
+      loadData({ ...old, id: newId(), created: now, updated: now, name: old.name && old.name !== 'سبورة جديدة' ? old.name : defaultName(now) });
+      dirty = true;
+      await saveCurrent();
+      localStorage.setItem(LAST_KEY, S.boardId);
+    }
+    localStorage.removeItem(AUTOSAVE_KEY);
+  } catch { /* ignore */ }
+
   let data = null;
-  try { data = JSON.parse(localStorage.getItem(AUTOSAVE_KEY)); } catch { data = null; }
-  const blank = { name: 'سبورة جديدة', pages: [{ paper: 'plain', color: '#ffffff', orient: 'portrait', objects: [] }] };
-  try { loadData(data && data.pages && data.pages.length ? data : blank); } catch { loadData(blank); }
+  try {
+    const last = localStorage.getItem(LAST_KEY);
+    const idx = await store.list();
+    const pick = idx.find((m) => m.id === last) || idx.sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+    if (pick) data = JSON.parse(await store.load(pick.id));
+  } catch { data = null; }
+  try { loadData(data && data.pages && data.pages.length ? data : blank()); } catch { loadData(blank()); }
+  localStorage.setItem(LAST_KEY, S.boardId);
   setTool(['pen', 'brush', 'highlighter', 'select', 'shape', 'text'].includes(st.tool) ? st.tool : 'pen');
   document.fonts.ready.then(() => renderAllInk());
+
+  $('#histSearch').addEventListener('input', renderHistory);
+
+  if (window.native) {
+    // ملف اتفتح بدبل كليك
+    const openExternal = async (f) => {
+      if (!f) return;
+      try { await openFileText(f.text, f.name); } catch { toast('الملف غير صالح'); }
+    };
+    openExternal(await window.native.pendingOpen());
+    window.native.onOpenRequest(async () => openExternal(await window.native.pendingOpen()));
+    window.native.onFlushClose(async () => {
+      try { await Promise.race([flushSave(), new Promise((r) => setTimeout(r, 3000))]); } finally { window.native.closeNow(); }
+    });
+  } else {
+    window.addEventListener('beforeunload', () => { if (dirty) saveCurrent(); });
+  }
+  window.addEventListener('pagehide', () => { if (dirty) saveCurrent(); });
 }
 
 window.addEventListener('load', init);
 // للاختبار
-window.__wb = { S, loadData, renderExport, serialize, insertImages, setSelection, zoomAt };
+window.__wb = { S, loadData, renderExport, serialize, insertImages, setSelection, zoomAt, store, flushSave, openBoard, newBoard, restoreBackupData, renameBoard };

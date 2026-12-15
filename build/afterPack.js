@@ -1,4 +1,4 @@
-// يضع الأيقونة وبيانات البرنامج داخل Whiteboard.exe بدون الحاجة إلى wine
+// يضع الأيقونة وبيانات البرنامج داخل BAM Board.exe بدون الحاجة إلى wine
 // (يُستخدم فقط عند البناء من لينكس؛ على ويندوز يقوم electron-builder بذلك بنفسه)
 const path = require('path');
 const fs = require('fs');
@@ -24,11 +24,11 @@ exports.default = async function afterPack(context) {
     vi.setFileVersion(a, b, c, 0, 1033);
     vi.setProductVersion(a, b, c, 0, 1033);
     vi.setStringValues({ lang: 1033, codepage: 1200 }, {
-      FileDescription: 'Whiteboard',
-      ProductName: 'Whiteboard',
+      FileDescription: 'BAM Board',
+      ProductName: 'BAM Board',
       CompanyName: 'ahmedmelaik',
-      InternalName: 'Whiteboard',
-      OriginalFilename: 'Whiteboard.exe',
+      InternalName: 'BAM Board',
+      OriginalFilename: 'BAM Board.exe',
     });
     vi.outputToResourceEntries(res.entries);
   }

@@ -1,8 +1,8 @@
 {
   "name": "whiteboard",
-  "productName": "Whiteboard",
-  "version": "1.1.0",
-  "description": "سبورة بيضاء للويندوز: قلم، ريشة، أشكال هندسية، مسطرة، أنواع ورق، وحفظ PDF أو صور",
+  "productName": "BAM Board",
+  "version": "1.2.0",
+  "description": "BAM Board — سبورة بيضاء للويندوز",
   "main": "main.js",
   "author": "ahmedmelaik",
   "license": "MIT",
@@ -17,8 +17,8 @@
     "resedit": "^2.0.3"
   },
   "build": {
-    "appId": "com.ahmedmelaik.whiteboard",
-    "productName": "Whiteboard",
+    "appId": "com.ahmedmelaik.bamboard",
+    "productName": "BAM Board",
     "copyright": "ahmedmelaik",
     "files": [
       "main.js",
@@ -41,17 +41,24 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "السبورة البيضاء",
-      "artifactName": "Whiteboard-Setup-${version}.${ext}"
+      "shortcutName": "BAM Board",
+      "artifactName": "BAM-Board-Setup-${version}.${ext}"
     },
     "portable": {
-      "artifactName": "Whiteboard-Portable-${version}.${ext}"
+      "artifactName": "BAM-Board-Portable-${version}.${ext}"
     },
     "fileAssociations": [
       {
         "ext": "board",
-        "name": "Whiteboard file",
-        "description": "ملف سبورة"
+        "name": "BAM Board file",
+        "description": "ملف سبورة",
+        "icon": "build/icon.ico"
+      },
+      {
+        "ext": "bambackup",
+        "name": "BAM Board Backup",
+        "description": "باك أب BAM Board",
+        "icon": "build/icon.ico"
       }
     ],
     "afterPack": "build/afterPack.js"

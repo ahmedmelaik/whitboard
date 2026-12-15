@@ -3,6 +3,17 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('native', {
   saveFile: (defaultName, filters, data) => ipcRenderer.invoke('save-file', { defaultName, filters, data }),
   saveFiles: (files) => ipcRenderer.invoke('save-files', { files }),
-  openFile: () => ipcRenderer.invoke('open-file'),
+  openFile: (opts) => ipcRenderer.invoke('open-file', opts),
   setTitle: (t) => ipcRenderer.send('set-title', t),
+  pendingOpen: () => ipcRenderer.invoke('pending-open'),
+  onOpenRequest: (fn) => ipcRenderer.on('open-request', fn),
+  onFlushClose: (fn) => ipcRenderer.on('flush-and-close', fn),
+  closeNow: () => ipcRenderer.send('close-now'),
+  store: {
+    list: () => ipcRenderer.invoke('store-list'),
+    load: (id) => ipcRenderer.invoke('store-load', id),
+    save: (meta, text) => ipcRenderer.invoke('store-save', { meta, text }),
+    meta: (meta) => ipcRenderer.invoke('store-meta', meta),
+    remove: (id) => ipcRenderer.invoke('store-delete', id),
+  },
 });

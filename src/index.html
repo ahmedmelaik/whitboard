@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'">
-<title>السبورة البيضاء</title>
+<title>BAM Board</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -11,11 +11,15 @@
 <!-- ===== الشريط العلوي ===== -->
 <header id="topbar" class="glass">
   <div class="group">
-    <div class="brand"><span class="logo"></span></div>
-    <button class="btn" data-action="new" title="سبورة جديدة (Ctrl+N)"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 12v6M9 15h6"/></svg><span>جديد</span></button>
-    <button class="btn" data-action="open" title="فتح سبورة محفوظة (Ctrl+O)"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>فتح</span></button>
-    <button class="btn" data-action="save-project" title="حفظ السبورة لتكمل عليها بعدين (Ctrl+S)"><svg viewBox="0 0 24 24"><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/></svg><span>حفظ</span></button>
-    <button class="btn primary" data-action="export" title="تصدير PDF أو صور (Ctrl+E)"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span>تصدير PDF / صور</span></button>
+    <div class="brand"><img src="icon.svg" class="logo" alt=""><span class="brand-name">BAM Board</span></div>
+    <button class="btn" data-action="new" title="سبورة جديدة (Ctrl+N) — القديمة بتتحفظ في الهيستوري"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 12v6M9 15h6"/></svg><span>جديد</span></button>
+    <button class="btn" data-action="history" title="كل السبورات القديمة (Ctrl+H)"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg><span>الهيستوري</span></button>
+    <button class="btn" data-action="backup" title="باك أب لكل السبورات أو استرجاعه"><svg viewBox="0 0 24 24"><path d="M7 18a5 5 0 0 1-.6-9.96A7 7 0 0 1 20 9.5 4.5 4.5 0 0 1 17.5 18"/><path d="M12 12v9M9 15l3-3 3 3"/></svg><span>باك أب</span></button>
+    <span class="sep"></span>
+    <button class="btn icon" data-action="open" title="فتح ملف سبورة (Ctrl+O)"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
+    <button class="btn icon" data-action="save-project" title="حفظ نسخة من السبورة كملف"><svg viewBox="0 0 24 24"><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/></svg></button>
+    <span class="save-state" id="saveState" title="بيتحفظ تلقائي"></span>
+    <button class="btn primary" data-action="export" title="تصدير PDF أو صور (Ctrl+E)"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span>تصدير</span></button>
   </div>
 
   <input id="docName" class="doc-name" value="سبورة جديدة" title="اسم السبورة" spellcheck="false">
@@ -248,6 +252,36 @@
       <button class="btn ghost" data-action="close-export">إلغاء</button>
       <button class="btn primary" data-action="do-export">حفظ</button>
     </div>
+  </div>
+</div>
+
+<!-- ===== الهيستوري ===== -->
+<div id="historyModal" class="modal hidden">
+  <div class="dialog glass history-dialog">
+    <div class="hist-head">
+      <h2>السبورات <span class="count" id="histCount"></span></h2>
+      <input id="histSearch" placeholder="دوّر بالاسم..." spellcheck="false">
+      <button class="btn primary" data-action="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>سبورة جديدة</span></button>
+      <button class="btn icon ghost" data-action="close-history" title="قفل (Esc)"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="hist-grid" id="histGrid"></div>
+  </div>
+</div>
+
+<!-- ===== الباك أب ===== -->
+<div id="backupModal" class="modal hidden">
+  <div class="dialog glass">
+    <h2>الباك أب</h2>
+    <p class="note" style="margin-top:0">الباك أب ملف واحد فيه كل السبورات بصورها. انقله لأي جهاز تاني (فلاشة، جوجل درايف، واتساب...) وافتحه من BAM Board هناك.</p>
+    <button class="big-opt" data-action="do-backup">
+      <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+      <span><b>عمل باك أب</b><small id="backupInfo">كل السبورات في ملف واحد</small></span>
+    </button>
+    <button class="big-opt" data-action="do-restore">
+      <svg viewBox="0 0 24 24"><path d="M12 21V9M7 14l5-5 5 5M5 3h14"/></svg>
+      <span><b>استرجاع من باك أب</b><small>السبورات الجديدة بتتضاف، والموجودة بتتحدّث لو النسخة اللي في الباك أب أحدث</small></span>
+    </button>
+    <div class="actions"><button class="btn ghost" data-action="close-backup">قفل</button></div>
   </div>
 </div>
 
