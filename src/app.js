@@ -32,6 +32,13 @@ const S = {
   eraserMode: 'pixel', pressureOn: true, sens: 65, sim: false, penOnly: false,
   mode: 'continuous', zoom: 1, pages: [], cur: 0, name: 'سبورة جديدة',
   undo: [], redo: [], sel: null, theme: 'dark',
+  autoShape: true, barrel: 'eraser',
+  favs: [
+    { tool: 'pen', color: '#1a1a1a', size: 3 },
+    { tool: 'pen', color: '#2563eb', size: 4 },
+    { tool: 'pen', color: '#dc2626', size: 4 },
+    { tool: 'highlighter', color: '#facc15', size: 24 },
+  ],
 };
 let uid = 1;
 const dom = new Map(); // page.id -> عناصر الصفحة
@@ -99,6 +106,7 @@ function newPage(o = {}) {
     color: o.color || (ref ? ref.color : '#ffffff'),
     orient: o.orient || (ref ? ref.orient : 'portrait'),
     objects: o.objects || [],
+    bg: o.bg || null,
   };
 }
 
@@ -422,6 +430,7 @@ function drawShape(ctx, o) {
   ctx.lineWidth = o.size;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
+  if (o.alpha) ctx.globalAlpha = o.alpha;
   if (o.dash) ctx.setLineDash([o.size * 3 + 6, o.size * 2 + 6]);
   const fillAndStroke = () => {
     if (o.fill) { ctx.save(); ctx.globalAlpha = 0.28; ctx.fill(); ctx.restore(); }
@@ -500,11 +509,22 @@ function getImage(src) {
   let img = imageCache.get(src);
   if (!img) {
     img = new Image();
-    img.onload = () => { for (const p of S.pages) if (p.objects.some((o) => o.src === src)) renderInk(p); };
+    img.onload = () => {
+      for (const p of S.pages) {
+        if (p.bg && p.bg.src === src) renderBg(p);
+        if (p.objects.some((o) => o.src === src)) renderInk(p);
+      }
+    };
     img.src = src;
     imageCache.set(src, img);
   }
   return img;
+}
+// خلفية الصفحة (صفحة PDF مثلاً): بتترسم تحت الكتابة والممحاة ما بتمسحهاش
+function drawPageBg(ctx, p) {
+  if (!p.bg) return;
+  const img = getImage(p.bg.src);
+  if (img.complete && img.naturalWidth) ctx.drawImage(img, p.bg.x, p.bg.y, p.bg.w, p.bg.h);
 }
 function drawImage(ctx, o) {
   const img = getImage(o.src);
@@ -512,7 +532,10 @@ function drawImage(ctx, o) {
 }
 async function imagesReady() {
   const all = [];
-  for (const p of S.pages) for (const o of p.objects) if (o.type === 'image') all.push(getImage(o.src));
+  for (const p of S.pages) {
+    if (p.bg) all.push(getImage(p.bg.src));
+    for (const o of p.objects) if (o.type === 'image') all.push(getImage(o.src));
+  }
   await Promise.all(all.map((img) => (img.complete ? null : img.decode().catch(() => null))));
 }
 
@@ -695,7 +718,9 @@ function renderBg(p) {
   d.wrap.style.background = p.color;
   if (!d.active) return;
   const [w, h] = dims(p);
-  drawPaper(ctxFor(d.bg, d), p.paper, p.color, w, h);
+  const ctx = ctxFor(d.bg, d);
+  drawPaper(ctx, p.paper, p.color, w, h);
+  drawPageBg(ctx, p);
 }
 
 function renderInk(p, extra) {
@@ -946,6 +971,7 @@ window.addEventListener('pointermove', notePen, true);
 
 function cancelDrawing() {
   if (!drawing) return;
+  if (drawing.hold) clearTimeout(drawing.hold.t);
   const p = drawing.p;
   if (drawing.objErase && drawing.erased.length) p.objects = drawing.before.slice();
   drawing = null;
@@ -961,8 +987,13 @@ function onDown(e, p) {
   const i = pageIndex(p);
   if (i !== S.cur) { S.cur = i; updatePageUI(); }
 
-  // زر الممحاة في أقلام التابلت
-  const tool = (e.buttons & 32) ? 'eraser' : S.tool;
+  // زر الممحاة في أقلام التابلت، والزرار الجانبي حسب الإعداد
+  let tool = (e.buttons & 32) ? 'eraser' : S.tool;
+  if (e.pointerType === 'pen' && (e.buttons & 2) && S.barrel !== 'none') {
+    if (S.barrel === 'undo') { undo(); return; }
+    if (S.barrel === 'redo') { redo(); return; }
+    tool = S.barrel;
+  }
   const [x, y] = clientToPage(e.clientX, e.clientY, p);
 
   if (tool === 'text') { openText(e, p); return; }
@@ -976,6 +1007,7 @@ function onDown(e, p) {
 
   if (tool === 'select') { selectDown(e, p, x, y); return; }
   if (tool === 'laser') { laserDown(p, x, y); return; }
+  if (tool === 'compass') { compassDown(e, p, x, y); scheduleLive(); return; }
 
   if (S.sel) clearSelection();
 
@@ -991,6 +1023,7 @@ function onDown(e, p) {
     if (pr) { obj.pr = true; obj.ps = Math.round(S.sens) / 100; }
     drawing = { p, obj, isPen, snap: rulerSnapStart(e.clientX, e.clientY), lastP: null, lastT: e.timeStamp };
     addPoint(e, p);
+    if (tool !== 'eraser') armHold(e);
   }
   scheduleLive();
 }
@@ -1036,6 +1069,7 @@ function onMove(e, p) {
   if (selDrag) { selectMove(e, p); return; }
   if (!drawing) {
     if (S.tool === 'eraser' || (e.buttons & 32)) showEraserCursor(e, p);
+    else if (S.tool === 'compass') compassHover(e, p);
     return;
   }
   if (drawing.p !== p) return;
@@ -1046,10 +1080,12 @@ function onMove(e, p) {
     showEraserCursor(e, p);
     return;
   }
+  if (drawing.compass) { compassMove(e, p); scheduleLive(); return; }
   const o = drawing.obj;
   if (o.type === 'stroke') {
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const ev of (evs.length ? evs : [e])) addPoint(ev, p);
+    if (drawing.hold && Math.hypot(e.clientX - drawing.hold.x, e.clientY - drawing.hold.y) > 6) armHold(e);
   } else {
     const [x, y] = clientToPage(e.clientX, e.clientY, p);
     constrainShape(o, x, y, e.shiftKey);
@@ -1078,6 +1114,8 @@ function onUp(e, p, cancelled) {
   if (!drawing || drawing.p !== p) return;
   const dr = drawing;
   drawing = null;
+  if (dr.hold) clearTimeout(dr.hold.t);
+  if (dr.compass) { compassUp(dr, p, cancelled); return; }
   if (dr.objErase) {
     if (dr.erased.length) pushUndo({ t: 'list', pid: p.id, before: dr.before, after: p.objects.slice() });
     showEraserCursor(e, p);
@@ -1095,6 +1133,204 @@ function onUp(e, p, cancelled) {
   if (S.tool === 'eraser') showEraserCursor(e, p);
 }
 
+/* ---------------- تعديل الشكل لوحده: ارسم وثبّت القلم ---------------- */
+function armHold(e) {
+  if (!drawing || !S.autoShape) return;
+  if (drawing.hold) clearTimeout(drawing.hold.t);
+  const dr = drawing;
+  dr.hold = { x: e.clientX, y: e.clientY, t: setTimeout(() => snapHeld(dr), 650) };
+}
+
+function snapHeld(dr) {
+  if (drawing !== dr || dr.obj.type !== 'stroke' || dr.obj.tool === 'eraser') return;
+  const shape = recognizeShape(dr.obj.pts);
+  if (!shape) return;
+  const o = dr.obj;
+  const obj = shape.type === 'shape'
+    ? { type: 'shape', shape: shape.shape, color: o.color, size: o.tool === 'highlighter' ? Math.max(o.size * 0.6, 6) : (o.pr ? o.size * 1.1 : o.size), fill: false, dash: false, ...shape.geo }
+    : { type: 'stroke', tool: o.tool === 'brush' ? 'pen' : o.tool, color: o.color, size: o.size, pts: shape.pts };
+  if (o.tool === 'highlighter' && obj.type === 'shape') obj.alpha = 0.35;
+  drawing = null;
+  const p = dr.p;
+  p.objects.push(obj);
+  pushUndo({ t: 'add', pid: p.id, obj });
+  renderInk(p);
+  clearLive(p);
+  if (navigator.vibrate) navigator.vibrate(15);
+}
+
+// بيرجّع شكل مظبوط لو الخط شبه خط مستقيم / دايرة / بيضاوي / مستطيل / مثلث / مضلع
+function recognizeShape(raw) {
+  // نشيل آخر النقاط اللي اترسمت والقلم ثابت
+  const pts = raw.map((q) => [q[0], q[1]]);
+  if (pts.length < 6) return null;
+  let L = 0;
+  for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  if (L < 30) return null;
+  let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+  for (const [x, y] of pts) { l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); }
+  const w = r - l, h = b - t, diag = Math.hypot(w, h);
+  const A = pts[0], Z = pts[pts.length - 1];
+  const gap = Math.hypot(Z[0] - A[0], Z[1] - A[1]);
+  const R = (v) => Math.round(v * 10) / 10;
+
+  // خط مستقيم
+  if (gap / L > 0.92) {
+    let [x2, y2] = Z;
+    const ang = Math.atan2(y2 - A[1], x2 - A[0]);
+    const snapA = Math.round(ang / (Math.PI / 4)) * (Math.PI / 4);
+    if (Math.abs(ang - snapA) < 0.08) { const len = Math.hypot(x2 - A[0], y2 - A[1]); x2 = A[0] + len * Math.cos(snapA); y2 = A[1] + len * Math.sin(snapA); }
+    return { type: 'shape', shape: 'line', geo: { x1: R(A[0]), y1: R(A[1]), x2: R(x2), y2: R(y2) } };
+  }
+  const closed = gap < Math.max(25, 0.22 * diag);
+  if (!closed || w < 12 || h < 12) return null;
+
+  // مضلع (زوايا واضحة)
+  const loop = pts.slice();
+  const simp = rdp(loop, Math.max(6, diag * 0.07));
+  let corners = simp.slice(0, -1);
+  if (Math.hypot(simp[0][0] - simp[simp.length - 1][0], simp[0][1] - simp[simp.length - 1][1]) > Math.max(25, 0.22 * diag)) corners = simp;
+  corners = mergeClose(corners, diag * 0.12);
+  // بيضاوي/دايرة: المسافة من المركز ثابتة تقريباً
+  const cx = (l + r) / 2, cy = (t + b) / 2, rx = w / 2, ry = h / 2;
+  let err = 0;
+  for (const [x, y] of pts) err += Math.abs(Math.hypot((x - cx) / rx, (y - cy) / ry) - 1);
+  err /= pts.length;
+  if (err < 0.09 && corners.length > 4 || err < 0.06) {
+    if (Math.abs(w - h) / Math.max(w, h) < 0.18) {
+      const rad = (w + h) / 4;
+      return { type: 'shape', shape: 'circle', geo: { x1: R(cx), y1: R(cy), x2: R(cx + rad), y2: R(cy) } };
+    }
+    return { type: 'shape', shape: 'ellipse', geo: { x1: R(l), y1: R(t), x2: R(r), y2: R(b) } };
+  }
+  if (corners.length === 4) {
+    // مستطيل لو الأضلاع شبه أفقية ورأسية
+    const axis = corners.every((c, i) => {
+      const n = corners[(i + 1) % 4];
+      const a = Math.abs(Math.atan2(n[1] - c[1], n[0] - c[0])) % (Math.PI / 2);
+      return a < 0.22 || a > Math.PI / 2 - 0.22;
+    });
+    if (axis) return { type: 'shape', shape: 'rect', geo: { x1: R(l), y1: R(t), x2: R(r), y2: R(b) } };
+  }
+  if (corners.length >= 3 && corners.length <= 6) {
+    // مضلع بخطوط مستقيمة وزوايا حادة (نكرر النقط عشان الزوايا ما تتدورش)
+    const out = [];
+    for (const c of [...corners, corners[0]]) { out.push([R(c[0]), R(c[1]), 0.5]); out.push([R(c[0]), R(c[1]), 0.5]); }
+    return { type: 'stroke', pts: out };
+  }
+  return null;
+}
+
+function rdp(pts, eps) {
+  if (pts.length < 3) return pts.slice();
+  let idx = 0, max = 0;
+  const [a, z] = [pts[0], pts[pts.length - 1]];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const d = distSeg(pts[i][0], pts[i][1], a[0], a[1], z[0], z[1]);
+    if (d > max) { max = d; idx = i; }
+  }
+  if (Math.hypot(z[0] - a[0], z[1] - a[1]) < eps) {
+    // خط مقفول: نقسمه عند أبعد نقطة عن البداية
+    let far = 0, fi = 0;
+    for (let i = 1; i < pts.length - 1; i++) { const d = Math.hypot(pts[i][0] - a[0], pts[i][1] - a[1]); if (d > far) { far = d; fi = i; } }
+    if (!fi) return [a, z];
+    return [...rdp(pts.slice(0, fi + 1), eps).slice(0, -1), ...rdp(pts.slice(fi), eps)];
+  }
+  if (max <= eps) return [a, z];
+  return [...rdp(pts.slice(0, idx + 1), eps).slice(0, -1), ...rdp(pts.slice(idx), eps)];
+}
+
+function mergeClose(cs, minD) {
+  const out = [];
+  for (const c of cs) if (!out.length || Math.hypot(c[0] - out[out.length - 1][0], c[1] - out[out.length - 1][1]) > minD) out.push(c);
+  while (out.length > 2 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) < minD) out.pop();
+  return out;
+}
+
+/* ---------------- الفرجار ---------------- */
+// أول سحبة: من المركز لحد نصف القطر. تاني سحبة: لف حوالين المركز عشان ترسم القوس
+const compass = { p: null, cx: 0, cy: 0, r: 0, armed: false };
+
+function compassDown(e, p, x, y) {
+  if (compass.armed && compass.p === p) {
+    const a = Math.atan2(y - compass.cy, x - compass.cx);
+    drawing = { p, compass: 'sweep', a0: a, last: a, sweep: 0, obj: { type: 'stroke', tool: 'pen', color: S.color, size: S.size, pts: [] } };
+  } else {
+    compass.armed = false;
+    drawing = { p, compass: 'set', cx: x, cy: y, x, y };
+  }
+}
+
+function compassMove(e, p) {
+  const [x, y] = clientToPage(e.clientX, e.clientY, p);
+  const dr = drawing;
+  if (dr.compass === 'set') { dr.x = x; dr.y = y; return; }
+  const a = Math.atan2(y - compass.cy, x - compass.cx);
+  let da = a - dr.last;
+  if (da > Math.PI) da -= 2 * Math.PI;
+  if (da < -Math.PI) da += 2 * Math.PI;
+  dr.sweep = clamp(dr.sweep + da, -2 * Math.PI, 2 * Math.PI);
+  dr.last = a;
+  const n = Math.max(2, Math.ceil(Math.abs(dr.sweep) / (Math.PI / 90)));
+  dr.obj.pts = [];
+  for (let i = 0; i <= n; i++) {
+    const t = dr.a0 + dr.sweep * i / n;
+    dr.obj.pts.push([r1(compass.cx + compass.r * Math.cos(t)), r1(compass.cy + compass.r * Math.sin(t)), 0.5]);
+  }
+}
+
+function compassUp(dr, p, cancelled) {
+  if (dr.compass === 'set') {
+    const r = Math.hypot(dr.x - dr.cx, dr.y - dr.cy);
+    if (r > 4) Object.assign(compass, { p, cx: dr.cx, cy: dr.cy, r, armed: true });
+    clearLive(p);
+    drawCompassGuide(ctxFor(dom.get(p.id).live, dom.get(p.id)), null);
+    if (r > 4) toast('دلوقتي لف حوالين المركز عشان ترسم الدايرة أو القوس', 2600);
+    return;
+  }
+  if (!cancelled && Math.abs(dr.sweep) > 0.03) {
+    p.objects.push(dr.obj);
+    pushUndo({ t: 'add', pid: p.id, obj: dr.obj });
+  }
+  // لو اللفة ما اترسمتش نسيب الفرجار مفتوح، غير كده نبدأ من الأول
+  if (Math.abs(dr.sweep) > 0.03) compass.armed = false;
+  renderInk(p);
+  clearLive(p);
+  if (compass.armed) drawCompassGuide(ctxFor(dom.get(p.id).live, dom.get(p.id)), null);
+}
+
+function compassHover(e, p) {
+  if (!compass.armed || compass.p !== p) return;
+  const d = dom.get(p.id);
+  if (!d.active) return;
+  const ctx = ctxFor(d.live, d);
+  const [x, y] = clientToPage(e.clientX, e.clientY, p);
+  drawCompassGuide(ctx, null, Math.atan2(y - compass.cy, x - compass.cx));
+}
+
+function drawCompassGuide(ctx, dr, ang) {
+  let cx, cy, r, a;
+  if (dr && dr.compass === 'set') { cx = dr.cx; cy = dr.cy; r = Math.hypot(dr.x - cx, dr.y - cy); a = Math.atan2(dr.y - cy, dr.x - cx); }
+  else if (compass.armed) { cx = compass.cx; cy = compass.cy; r = compass.r; a = dr ? dr.a0 + dr.sweep : (ang == null ? 0 : ang); }
+  else return;
+  const z = 1 / S.zoom;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(140,122,242,.55)';
+  ctx.lineWidth = 1.2 * z;
+  ctx.setLineDash([6 * z, 6 * z]);
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = '#8c7af2';
+  ctx.lineWidth = 2 * z;
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + r * Math.cos(a), cy + r * Math.sin(a)); ctx.stroke();
+  ctx.fillStyle = '#8c7af2';
+  ctx.beginPath(); ctx.arc(cx, cy, 4 * z, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx + r * Math.cos(a), cy + r * Math.sin(a), 4 * z, 0, Math.PI * 2); ctx.fill();
+  ctx.font = `${13 * z}px Ubuntu, sans-serif`;
+  ctx.fillText(`${(r / UNITS_PER_CM).toFixed(1)} سم`, cx + 8 * z, cy - 8 * z);
+  ctx.restore();
+}
+
 function scheduleLive() {
   if (liveRaf) return;
   liveRaf = requestAnimationFrame(() => {
@@ -1104,6 +1340,7 @@ function scheduleLive() {
     const d = dom.get(p.id);
     if (!d.active) return;
     const ctx = ctxFor(d.live, d);
+    if (drawing.compass) { drawCompassGuide(ctx, drawing); if (obj) drawObj(ctx, obj); return; }
     if (obj.tool === 'eraser') {
       renderInk(p, obj);
       if (drawing.hover) drawEraserRing(ctx, drawing.hover, p);
@@ -1482,8 +1719,13 @@ document.addEventListener('drop', (e) => {
   $('#dropHint').classList.add('hidden');
   const files = e.dataTransfer.files;
   if (!files.length) return;
-  if (files.length === 1 && /\.(board|json)$/i.test(files[0].name)) {
-    files[0].text().then((t) => { try { loadData(JSON.parse(t)); } catch { toast('الملف غير صالح'); } });
+  if (files.length === 1 && /\.(board|json|bambackup)$/i.test(files[0].name)) {
+    files[0].text().then((t) => openFileText(t, files[0].name.replace(/\.[^.]+$/, ''))).catch(() => toast('الملف غير صالح'));
+    return;
+  }
+  const pdf = [...files].find((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+  if (pdf) {
+    pdf.arrayBuffer().then((b) => importPdf(new Uint8Array(b), pdf.name.replace(/\.[^.]+$/, '')));
     return;
   }
   let target = curPage(), at = null;
@@ -1676,7 +1918,8 @@ function setSaveState(st) {
 function serialize() {
   return {
     app: 'bam-board', v: 3, id: S.boardId, name: S.name, created: S.created, updated: S.updated, mode: S.mode,
-    pages: S.pages.map((p) => ({ name: p.name, paper: p.paper, color: p.color, orient: p.orient, objects: p.objects })),
+    folder: S.folder || '', pinned: !!S.pinned,
+    pages: S.pages.map((p) => ({ name: p.name, paper: p.paper, color: p.color, orient: p.orient, objects: p.objects, ...(p.bg ? { bg: p.bg } : {}) })),
   };
 }
 
@@ -1693,7 +1936,7 @@ async function saveCurrent() {
   if (saving) { await saving; if (!dirty) return; }
   dirty = false;
   S.updated = Date.now();
-  const meta = { id: S.boardId, name: S.name, created: S.created, updated: S.updated, pages: S.pages.length, thumb: boardThumb() };
+  const meta = { id: S.boardId, name: S.name, created: S.created, updated: S.updated, pages: S.pages.length, thumb: boardThumb(), folder: S.folder || '', pinned: !!S.pinned };
   saving = (async () => {
     try {
       await store.save(meta, JSON.stringify(serialize()));
@@ -1710,8 +1953,8 @@ async function saveCurrent() {
 const flushSave = () => saveCurrent();
 
 function saveSettings() {
-  const { tool, shape, color, size, eraserMode, pressureOn, sens, sim, penOnly, theme } = S;
-  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ tool, shape, color, size, eraserMode, pressureOn, sens, sim, penOnly, theme })); } catch { /* ignore */ }
+  const { tool, shape, color, size, eraserMode, pressureOn, sens, sim, penOnly, theme, autoShape, barrel, favs } = S;
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify({ tool, shape, color, size, eraserMode, pressureOn, sens, sim, penOnly, theme, autoShape, barrel, favs })); } catch { /* ignore */ }
 }
 
 function normalizePage(p) {
@@ -1723,6 +1966,7 @@ function normalizePage(p) {
     id: uid++, name: p.name || '', paper, color,
     orient: p.orient === 'landscape' ? 'landscape' : 'portrait',
     objects: Array.isArray(p.objects) ? p.objects : [],
+    bg: p.bg && p.bg.src ? p.bg : null,
   };
 }
 
@@ -1736,6 +1980,8 @@ function loadData(data) {
   S.created = data.created || now;
   S.updated = data.updated || now;
   S.name = data.name || defaultName(S.created);
+  S.folder = data.folder || '';
+  S.pinned = !!data.pinned;
   S.mode = data.mode === 'flip' ? 'flip' : 'continuous';
   S.cur = 0;
   S.undo = []; S.redo = [];
@@ -1803,6 +2049,7 @@ function renderExport(p, scale, withBg) {
   const bctx = bg.getContext('2d');
   bctx.setTransform(scale, 0, 0, scale, 0, 0);
   drawPaper(bctx, withBg ? p.paper : 'plain', withBg || isDark(p.color) ? p.color : '#ffffff', w, h);
+  drawPageBg(bctx, p);
   const ink = document.createElement('canvas');
   ink.width = bg.width; ink.height = bg.height;
   const ictx = ink.getContext('2d');
@@ -1924,7 +2171,10 @@ async function pickFile(accept, filters, title) {
     inp.accept = accept;
     inp.onchange = async () => {
       const f = inp.files[0];
-      resolve(f ? { text: await f.text(), name: f.name.replace(/\.[^.]+$/, '') } : null);
+      if (!f) { resolve(null); return; }
+      const name = f.name.replace(/\.[^.]+$/, '');
+      if (/\.pdf$/i.test(f.name)) resolve({ pdf: new Uint8Array(await f.arrayBuffer()), name });
+      else resolve({ text: await f.text(), name });
     };
     inp.click();
   });
@@ -1948,8 +2198,9 @@ async function openFileText(text, name) {
 
 async function openProject() {
   try {
-    const f = await pickFile('.board,.json,.bambackup', [{ name: 'ملف سبورة', extensions: ['board', 'json'] }, { name: 'باك أب BAM Board', extensions: ['bambackup'] }], 'فتح سبورة');
-    if (f) await openFileText(f.text, f.name);
+    const f = await pickFile('.board,.json,.bambackup,.pdf', [{ name: 'سبورة أو PDF', extensions: ['board', 'json', 'pdf'] }, { name: 'باك أب BAM Board', extensions: ['bambackup'] }], 'فتح سبورة أو PDF');
+    if (f && f.pdf) await importPdf(f.pdf, f.name);
+    else if (f) await openFileText(f.text, f.name);
   } catch (err) {
     console.error(err);
     toast('الملف غير صالح');
@@ -1961,7 +2212,7 @@ async function newBoard() {
   const hadContent = S.pages.some((p) => p.objects.length);
   const ref = curPage();
   const now = Date.now();
-  loadData({ id: newId(), created: now, updated: now, name: defaultName(now), mode: S.mode, pages: [{ paper: ref ? ref.paper : 'plain', color: ref ? ref.color : '#ffffff', orient: 'portrait', objects: [] }] });
+  loadData({ id: newId(), created: now, updated: now, name: defaultName(now), mode: S.mode, folder: histFolder && histFolder !== '*pin' ? histFolder : '', pages: [{ paper: ref ? ref.paper : 'plain', color: ref ? ref.color : '#ffffff', orient: 'portrait', objects: [] }] });
   localStorage.setItem(LAST_KEY, S.boardId);
   $('#historyModal').classList.add('hidden');
   if (hadContent) toast('السبورة اللي فاتت اتحفظت في الهيستوري ✓', 2600);
@@ -1984,6 +2235,10 @@ async function openBoard(id) {
    ========================================================= */
 
 let histList = [];
+let histFolder = ''; // '' = الكل، '*pin' = المثبتة، غير كده اسم الفولدر
+const FOLDERS_KEY = 'bam-folders';
+const savedFolders = () => { try { return JSON.parse(localStorage.getItem(FOLDERS_KEY)) || []; } catch { return []; } };
+
 async function openHistory() {
   await flushSave();
   $('#histSearch').value = '';
@@ -1991,30 +2246,114 @@ async function openHistory() {
   await renderHistory();
 }
 
+function allFolders() {
+  const set = new Set(savedFolders());
+  for (const m of histList) if (m.folder) set.add(m.folder);
+  return [...set].sort((a, b) => a.localeCompare(b, 'ar'));
+}
+
+function renderFolders() {
+  const box = $('#histFolders');
+  box.innerHTML = '';
+  const chip = (label, val, count) => {
+    const b = document.createElement('button');
+    b.className = 'fchip' + (histFolder === val ? ' active' : '');
+    b.innerHTML = `<span></span><small>${count}</small>`;
+    b.firstChild.textContent = label;
+    b.onclick = () => { histFolder = val; renderHistory(); };
+    box.appendChild(b);
+    return b;
+  };
+  chip('الكل', '', histList.length);
+  const pins = histList.filter((m) => m.pinned).length;
+  if (pins) chip('📌 المثبتة', '*pin', pins);
+  for (const f of allFolders()) {
+    const b = chip('📁 ' + f, f, histList.filter((m) => m.folder === f).length);
+    b.title = 'كليك يمين عشان تحذف الفولدر (السبورات اللي جواه مش هتتمسح)';
+    b.oncontextmenu = async (e) => {
+      e.preventDefault();
+      if (!(await confirmDialog(`تشيل الفولدر "${f}"؟ السبورات اللي جواه هترجع لـ "الكل" ومش هتتمسح.`, 'شيل الفولدر'))) return;
+      localStorage.setItem(FOLDERS_KEY, JSON.stringify(savedFolders().filter((x) => x !== f)));
+      for (const m of histList.filter((x) => x.folder === f)) await setBoardMeta(m, { folder: '' });
+      if (histFolder === f) histFolder = '';
+      renderHistory();
+    };
+  }
+  const add = document.createElement('button');
+  add.className = 'fchip add';
+  add.textContent = '+ فولدر جديد';
+  add.onclick = () => {
+    const inp = document.createElement('input');
+    inp.className = 'fchip-input';
+    inp.placeholder = 'اسم الفولدر';
+    add.replaceWith(inp);
+    inp.focus();
+    const done = (ok) => {
+      const v = inp.value.trim();
+      if (ok && v) {
+        localStorage.setItem(FOLDERS_KEY, JSON.stringify([...new Set([...savedFolders(), v])]));
+        histFolder = v;
+      }
+      renderHistory();
+    };
+    inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); });
+    inp.addEventListener('blur', () => done(true));
+  };
+  box.appendChild(add);
+}
+
+// بيغيّر فولدر أو تثبيت سبورة (من غير ما يغيّر "آخر تعديل")
+async function setBoardMeta(m, patch) {
+  Object.assign(m, patch);
+  if (m.id === S.boardId) {
+    if ('folder' in patch) S.folder = patch.folder;
+    if ('pinned' in patch) S.pinned = patch.pinned;
+  }
+  const text = m.id === S.boardId ? JSON.stringify(serialize()) : await store.load(m.id);
+  if (!text) { await store.meta({ id: m.id, ...patch }); return; }
+  const d = JSON.parse(text);
+  Object.assign(d, patch);
+  await store.save({ ...m, ...patch }, JSON.stringify(d));
+}
+
 async function renderHistory() {
-  histList = (await store.list()).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  histList = await store.list();
+  if (histFolder && histFolder !== '*pin' && !allFolders().includes(histFolder)) histFolder = '';
+  renderFolders();
   const q = $('#histSearch').value.trim().toLowerCase();
-  const list = q ? histList.filter((m) => (m.name || '').toLowerCase().includes(q)) : histList;
+  let list = histList;
+  if (histFolder === '*pin') list = list.filter((m) => m.pinned);
+  else if (histFolder) list = list.filter((m) => m.folder === histFolder);
+  if (q) list = list.filter((m) => (m.name || '').toLowerCase().includes(q));
+  list = list.slice().sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.updated || 0) - (a.updated || 0));
   $('#histCount').textContent = histList.length ? `(${histList.length})` : '';
   const grid = $('#histGrid');
   grid.innerHTML = '';
   if (!list.length) {
-    grid.innerHTML = `<div class="hist-empty">${q ? 'مفيش سبورة بالاسم ده' : 'لسه مفيش سبورات محفوظة'}</div>`;
+    grid.innerHTML = `<div class="hist-empty">${q ? 'مفيش سبورة بالاسم ده' : histFolder ? 'الفولدر ده فاضي. افتح أي سبورة واختار الفولدر من زرار 📁 اللي تحتها.' : 'لسه مفيش سبورات محفوظة'}</div>`;
     return;
   }
+  const folders = allFolders();
   for (const m of list) {
     const card = document.createElement('div');
-    card.className = 'hcard' + (m.id === S.boardId ? ' current' : '');
+    card.className = 'hcard' + (m.id === S.boardId ? ' current' : '') + (m.pinned ? ' pinned' : '');
     card.dataset.id = m.id;
     card.innerHTML = `
-      <div class="hthumb" title="افتح">${m.thumb ? `<img alt="">` : ''}${m.id === S.boardId ? '<span class="badge">مفتوحة دلوقتي</span>' : ''}</div>
+      <div class="hthumb" title="افتح">${m.thumb ? `<img alt="">` : ''}${m.id === S.boardId ? '<span class="badge">مفتوحة دلوقتي</span>' : ''}${m.pinned ? '<span class="pin-badge">📌</span>' : ''}</div>
       <input class="hname" spellcheck="false" title="اضغط عشان تغيّر الاسم">
       <div class="hmeta"></div>
       <div class="hbtns">
+        <button class="btn icon ghost" data-h="pin" title="${m.pinned ? 'إلغاء التثبيت' : 'تثبيت فوق'}"><svg viewBox="0 0 24 24"><path d="M9 4h6l-1 6 4 4H6l4-4zM12 14v7"/></svg></button>
+        <select class="hfolder" title="الفولدر"><option value="">📁 بدون فولدر</option></select>
         <button class="btn icon ghost" data-h="rename" title="تغيير الاسم"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg></button>
         <button class="btn icon ghost" data-h="del" title="حذف"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
       </div>`;
     if (m.thumb) card.querySelector('img').src = m.thumb;
+    if (m.pinned) card.querySelector('[data-h=pin]').classList.add('on');
+    const sel = card.querySelector('.hfolder');
+    for (const f of folders) { const o = document.createElement('option'); o.value = f; o.textContent = '📁 ' + f; sel.appendChild(o); }
+    sel.value = m.folder || '';
+    sel.onchange = async () => { await setBoardMeta(m, { folder: sel.value }); toast(sel.value ? `اتنقلت لفولدر "${sel.value}"` : 'اتشالت من الفولدر'); renderHistory(); };
     const inp = card.querySelector('.hname');
     inp.value = m.name || defaultName(m.created || Date.now());
     card.querySelector('.hmeta').textContent =
@@ -2029,6 +2368,7 @@ async function renderHistory() {
       if (e.key === 'Escape') { inp.value = m.name; inp.blur(); }
     });
     inp.addEventListener('blur', commit);
+    card.querySelector('[data-h=pin]').onclick = async () => { await setBoardMeta(m, { pinned: !m.pinned }); renderHistory(); };
     card.querySelector('[data-h=rename]').onclick = () => { inp.focus(); inp.select(); };
     card.querySelector('[data-h=del]').onclick = () => deleteBoard(m);
     grid.appendChild(card);
@@ -2130,7 +2470,7 @@ async function restoreBackupData(data) {
       const pg = normalizePage(board.pages[0] || {});
       thumb = renderExport(pg, 0.24, true).toDataURL('image/jpeg', 0.7);
     } catch { /* ignore */ }
-    await store.save({ id, name: board.name, created, updated: board.updated, pages: board.pages.length, thumb }, JSON.stringify(board));
+    await store.save({ id, name: board.name, created, updated: board.updated, pages: board.pages.length, thumb, folder: board.folder || '', pinned: !!board.pinned }, JSON.stringify(board));
     if (mine) updated++; else added++;
     // لو السبورة المفتوحة اتحدّثت من الباك أب نعيد فتحها
     if (id === S.boardId) { loadData(board); }
@@ -2441,6 +2781,7 @@ function setTool(t) {
   if (textEdit) commitText();
   if (t !== 'select' && S.sel) clearSelection();
   if (S.tool === 'laser' && t !== 'laser') { laser.pts = []; laser.hover = null; }
+  if (t !== 'compass') compass.armed = false;
   S.tool = t;
   $$('.tool[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === t));
   $$('.sec[data-for]').forEach((s) => s.classList.toggle('hidden', !s.dataset.for.split(' ').includes(t)));
@@ -2631,7 +2972,7 @@ const actions = {
   'add-page': () => addPageAfter(newPage()),
   'dup-page': () => {
     const src = curPage();
-    addPageAfter(newPage({ name: src.name ? src.name + ' (نسخة)' : '', paper: src.paper, color: src.color, orient: src.orient, objects: src.objects.map(cloneObj) }));
+    addPageAfter(newPage({ name: src.name ? src.name + ' (نسخة)' : '', paper: src.paper, color: src.color, orient: src.orient, bg: src.bg, objects: src.objects.map(cloneObj) }));
     toast('تم تكرار الصفحة');
   },
   'move-up': () => movePage(-1),
@@ -2689,7 +3030,10 @@ document.addEventListener('keydown', (e) => {
   for (const m of ['#historyModal', '#backupModal', '#exportModal', '#templatesModal']) {
     if (!$(m).classList.contains('hidden')) { if (e.key === 'Escape') $(m).classList.add('hidden'); return; }
   }
+  if (/^Digit[1-4]$/.test(code) && !e.altKey && window.applyFav) { applyFav(+code.slice(5) - 1); return; }
   if (e.key === 'Escape') {
+    if (compass.armed) { compass.armed = false; S.pages.forEach(clearLive); return; }
+    if (window.closePresentTools && closePresentTools()) return;
     if (document.body.classList.contains('present')) togglePresent();
     else if (S.sel) clearSelection();
     return;
@@ -2702,7 +3046,7 @@ document.addEventListener('keydown', (e) => {
     selActions.nudge({ ArrowLeft: -st, ArrowRight: st }[e.key] || 0, { ArrowUp: -st, ArrowDown: st }[e.key] || 0);
     return;
   }
-  const tools = { KeyV: 'select', KeyP: 'pen', KeyB: 'brush', KeyH: 'highlighter', KeyE: 'eraser', KeyS: 'shape', KeyT: 'text', KeyL: 'laser', KeyZ: 'zoomin', KeyX: 'zoomout' };
+  const tools = { KeyV: 'select', KeyP: 'pen', KeyB: 'brush', KeyH: 'highlighter', KeyE: 'eraser', KeyS: 'shape', KeyT: 'text', KeyL: 'laser', KeyZ: 'zoomin', KeyX: 'zoomout', KeyC: 'compass' };
   if (tools[code]) { setTool(tools[code]); return; }
   if (code === 'KeyI') { actions['insert-image'](); return; }
   if (code === 'KeyR') { toggleRuler(); return; }
@@ -2730,6 +3074,11 @@ function loadSettings() {
   $('#pressureRange').value = S.sens;
   $('#simChk').checked = S.sim;
   $('#penOnlyChk').checked = S.penOnly;
+  if (typeof st.autoShape === 'boolean') S.autoShape = st.autoShape;
+  if (st.barrel) S.barrel = st.barrel;
+  if (Array.isArray(st.favs) && st.favs.length === 4) S.favs = st.favs;
+  $('#autoShapeChk').checked = S.autoShape;
+  $('#barrelSel').value = S.barrel;
   return st;
 }
 
@@ -2772,7 +3121,7 @@ async function init() {
     // ملف اتفتح بدبل كليك
     const openExternal = async (f) => {
       if (!f) return;
-      try { await openFileText(f.text, f.name); } catch { toast('الملف غير صالح'); }
+      try { if (f.pdf) await importPdf(f.pdf, f.name); else await openFileText(f.text, f.name); } catch { toast('الملف غير صالح'); }
     };
     openExternal(await window.native.pendingOpen());
     window.native.onOpenRequest(async () => openExternal(await window.native.pendingOpen()));
