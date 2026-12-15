@@ -9,6 +9,11 @@ contextBridge.exposeInMainWorld('native', {
   onOpenRequest: (fn) => ipcRenderer.on('open-request', fn),
   onFlushClose: (fn) => ipcRenderer.on('flush-and-close', fn),
   closeNow: () => ipcRenderer.send('close-now'),
+  displays: () => ipcRenderer.invoke('displays'),
+  openUrl: (url) => ipcRenderer.send('open-url', url),
+  hwr: (req) => ipcRenderer.invoke('hwr', req),
+  shareStart: (name, bytes) => ipcRenderer.invoke('share-start', { name, bytes }),
+  shareStop: () => ipcRenderer.invoke('share-stop'),
   sync: {
     get: () => ipcRenderer.invoke('sync-get'),
     set: (dir) => ipcRenderer.invoke('sync-set', dir),

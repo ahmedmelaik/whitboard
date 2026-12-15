@@ -7,7 +7,7 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 
-const PAGE_SIZES = { portrait: [1000, 1414], landscape: [1414, 1000] }; // نسبة A4
+const PAGE_SIZES = { portrait: [1000, 1414], landscape: [1414, 1000], board: [3200, 2000] }; // نسبة A4 + صفحة كبيرة للخرايط الذهنية
 const UNITS_PER_CM = 1000 / 21; // عرض A4 = 21 سم
 const COLORS = ['#1a1a1a', '#ffffff', '#6b7280', '#dc2626', '#ea580c',
   '#f59e0b', '#facc15', '#16a34a', '#0d9488', '#0ea5e9',
@@ -684,8 +684,9 @@ function refreshVisibility() {
 }
 
 function activate(p, d) {
-  const res = resFactor();
   const [w, h] = dims(p);
+  // الصفحة الكبيرة: بنحدد حجم الكانفاس عشان الذاكرة
+  const res = Math.min(resFactor(), Math.sqrt(14e6 / (w * h)));
   for (const c of [d.bg, d.ink, d.live]) {
     c.width = Math.round(w * res);
     c.height = Math.round(h * res);
@@ -1919,7 +1920,7 @@ function serialize() {
   return {
     app: 'bam-board', v: 3, id: S.boardId, name: S.name, created: S.created, updated: S.updated, mode: S.mode,
     folder: S.folder || '', pinned: !!S.pinned,
-    pages: S.pages.map((p) => ({ name: p.name, paper: p.paper, color: p.color, orient: p.orient, objects: p.objects, ...(p.bg ? { bg: p.bg } : {}) })),
+    pages: S.pages.map((p) => ({ name: p.name, paper: p.paper, color: p.color, orient: p.orient, objects: p.objects, ...(p.bg ? { bg: p.bg } : {}), ...(p.notes ? { notes: p.notes } : {}) })),
   };
 }
 
@@ -1964,7 +1965,8 @@ function normalizePage(p) {
   if (!TEMPLATES.some((t) => t[0] === paper)) paper = 'plain';
   return {
     id: uid++, name: p.name || '', paper, color,
-    orient: p.orient === 'landscape' ? 'landscape' : 'portrait',
+    orient: PAGE_SIZES[p.orient] ? p.orient : 'portrait',
+    notes: p.notes || '',
     objects: Array.isArray(p.objects) ? p.objects : [],
     bg: p.bg && p.bg.src ? p.bg : null,
   };
@@ -2118,9 +2120,11 @@ async function doExport() {
       let doc = null;
       for (const i of idx) {
         const p = S.pages[i];
-        const cv = renderExport(p, 2, withBg);
-        if (!doc) doc = new jsPDF({ orientation: p.orient, unit: 'pt', format: 'a4', compress: true });
-        else doc.addPage('a4', p.orient);
+        const cv = renderExport(p, p.orient === 'board' ? 1.2 : 2, withBg);
+        const fmt = p.orient === 'board' ? [1190, 744] : 'a4';
+        const ori = p.orient === 'board' ? 'landscape' : p.orient;
+        if (!doc) doc = new jsPDF({ orientation: ori, unit: 'pt', format: fmt, compress: true });
+        else doc.addPage(fmt, ori);
         const pw = doc.internal.pageSize.getWidth(), ph = doc.internal.pageSize.getHeight();
         doc.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, pw, ph, undefined, 'FAST');
       }
@@ -2134,7 +2138,7 @@ async function doExport() {
       const used = new Set();
       for (const i of idx) {
         const p = S.pages[i];
-        const cv = renderExport(p, 2, withBg);
+        const cv = renderExport(p, p.orient === 'board' ? 1.2 : 2, withBg);
         let fname = idx.length === 1 ? name : `${name} - ${sanitize(p.name) || 'صفحة ' + (i + 1)}`;
         while (used.has(fname)) fname += ` (${i + 1})`;
         used.add(fname);
@@ -2546,7 +2550,7 @@ function applyPaper(ch) {
     if (ch.color) p.color = ch.color;
     if (ch.orient) p.orient = ch.orient;
   }
-  if (ch.orient) { layout(); if (S.mode === 'flip') fitZoom(); }
+  if (ch.orient) { layout(); fitZoom(); }
   else for (const p of targets) renderBg(p);
   // على السبورة الغامقة نختار الطباشير الأبيض تلقائياً والعكس
   const dark = isDark(curPage().color);
@@ -2756,6 +2760,8 @@ function toggleProtractor(on = !protSt.on) {
 
 // لو بدأ الرسم جنب حافة المسطرة، الخط بيلزق في الحافة ويطلع مستقيم
 function rulerSnapStart(cx, cy) {
+  const sq = window.setSquareSnapStart ? setSquareSnapStart(cx, cy) : null;
+  if (sq) return sq;
   if (!rulerSt.on) return null;
   const r = viewport.getBoundingClientRect();
   const [lx, ly] = ruler.toLocal(cx - r.left, cy - r.top);
@@ -2766,6 +2772,7 @@ function rulerSnapStart(cx, cy) {
 }
 
 function rulerSnap(cx, cy, snap, off) {
+  if (snap.sq) return setSquareSnap(cx, cy, snap, off);
   const r = viewport.getBoundingClientRect();
   const [lx] = ruler.toLocal(cx - r.left, cy - r.top);
   const ly = snap.edge === 0 ? -off : RULER_H + off;

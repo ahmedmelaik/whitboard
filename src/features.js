@@ -728,8 +728,8 @@ async function finishRecording() {
 }
 
 // بنرسم اللي ظاهر في مساحة السبورة على كانفاس التسجيل
-function drawRecFrame() {
-  const cv = rec.cv, ctx = cv.getContext('2d');
+function drawRecFrame(cv = rec.cv) {
+  const ctx = cv.getContext('2d');
   const vr = viewport.getBoundingClientRect();
   const k = Math.min(cv.width / vr.width, cv.height / vr.height);
   const ox = (cv.width - vr.width * k) / 2, oy = (cv.height - vr.height * k) / 2;
@@ -793,8 +793,8 @@ function drawRecFrame() {
     ctx.fillText($('#timerTime').textContent, tb.left - vr.left + tb.width / 2, tb.top - vr.top + 33);
   }
   // مكان الماوس / القلم
-  if (rec.pointer && !spot.on) {
-    const { x, y } = rec.pointer;
+  if (lastPointer && !spot.on && performance.now() - lastPointer.t < 2500) {
+    const { x, y } = lastPointer;
     ctx.fillStyle = 'rgba(140,122,242,.35)';
     ctx.beginPath(); ctx.arc(x - vr.left, y - vr.top, 9, 0, Math.PI * 2); ctx.fill();
   }
@@ -805,7 +805,8 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
   ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
-window.addEventListener('pointermove', (e) => { if (rec.on) rec.pointer = { x: e.clientX, y: e.clientY }; }, true);
+let lastPointer = null;
+window.addEventListener('pointermove', (e) => { lastPointer = { x: e.clientX, y: e.clientY, t: performance.now() }; }, true);
 
 /* =========================================================
    المزامنة (Google Drive / OneDrive)

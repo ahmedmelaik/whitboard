@@ -1,5 +1,5 @@
 // BAM Board — العملية الرئيسية لـ Electron
-const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, screen, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -65,6 +65,28 @@ function createWindow() {
   // نمنع زووم الصفحة كلها؛ الزووم بالصباعين بيتعمل جوه السبورة نفسها
   win.webContents.setVisualZoomLevelLimits(1, 1);
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
+  // شاشة الطلبة: بتفتح على الشاشة التانية (البروجيكتور) بملء الشاشة
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/audience\.html/.test(url)) {
+      const displays = screen.getAllDisplays();
+      const primary = screen.getPrimaryDisplay();
+      const ext = displays.find((d) => d.id !== primary.id);
+      const b = (ext || primary).bounds;
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          x: ext ? b.x : b.x + 80, y: ext ? b.y : b.y + 80,
+          width: ext ? b.width : 960, height: ext ? b.height : 600,
+          fullscreen: !!ext, autoHideMenuBar: true, backgroundColor: '#000000', title: 'BAM Board — شاشة الطلبة',
+          icon: path.join(__dirname, 'build', 'icon.png'),
+          webPreferences: { contextIsolation: true, nodeIntegration: false },
+        },
+      };
+    }
+    // أي رابط لموقع بيفتح في المتصفح
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
   // قبل القفل: نخلّي الواجهة تحفظ آخر تعديل
   win.on('close', (e) => {
     if (quitting) return;
@@ -280,6 +302,124 @@ ipcMain.handle('pending-open', () => {
   } catch {
     return null;
   }
+});
+
+ipcMain.handle('displays', () => screen.getAllDisplays().length);
+ipcMain.on('open-url', (_e, url) => { if (/^https?:\/\//i.test(url)) shell.openExternal(url); });
+
+/* ---------- تحويل خط الإيد لكتابة ---------- */
+// 1) التعرف اللي في ويندوز نفسه (من غير نت)
+const HWR_PS = String.raw`
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.UI.Input.Inking.InkStrokeContainer, Windows.UI.Input.Inking, ContentType = WindowsRuntime]
+$null = [Windows.UI.Input.Inking.InkRecognizerContainer, Windows.UI.Input.Inking, ContentType = WindowsRuntime]
+$null = [Windows.UI.Input.Inking.InkStrokeBuilder, Windows.UI.Input.Inking, ContentType = WindowsRuntime]
+$null = [Windows.Foundation.Point, Windows.Foundation, ContentType = WindowsRuntime]
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation${'`'}1' })[0]
+function Await($op, [Type]$t) { $task = $asTask.MakeGenericMethod($t).Invoke($null, @($op)); $null = $task.Wait(-1); $task.Result }
+$data = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$builder = New-Object Windows.UI.Input.Inking.InkStrokeBuilder
+$container = New-Object Windows.UI.Input.Inking.InkStrokeContainer
+foreach ($s in $data.strokes) {
+  $pts = New-Object 'System.Collections.Generic.List[Windows.Foundation.Point]'
+  for ($i = 0; $i -lt $s.Count - 1; $i += 2) { $pts.Add((New-Object Windows.Foundation.Point -ArgumentList ([double]$s[$i]), ([double]$s[$i + 1]))) }
+  if ($pts.Count -gt 0) { $container.AddStroke($builder.CreateStroke($pts)) }
+}
+$rc = New-Object Windows.UI.Input.Inking.InkRecognizerContainer
+$recs = @($rc.GetRecognizers())
+$pick = $recs | Where-Object { $_.Name -match $data.match } | Select-Object -First 1
+if ($pick) { $rc.SetDefaultRecognizer($pick) }
+$res = Await ($rc.RecognizeAsync($container, [Windows.UI.Input.Inking.InkRecognitionTarget]::All)) ([System.Collections.Generic.IReadOnlyList[Windows.UI.Input.Inking.InkRecognitionResult]])
+$words = @($res | ForEach-Object { $_.GetTextCandidates()[0] })
+@{ ok = $true; text = ($words -join ' '); used = $(if ($pick) { $pick.Name } else { '' }); recognizers = @($recs | ForEach-Object { $_.Name }) } | ConvertTo-Json -Compress
+`;
+
+function hwrWindows(strokes, lang) {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') { resolve({ ok: false, error: 'not-windows' }); return; }
+    const { spawn } = require('child_process');
+    const script = Buffer.from(HWR_PS, 'utf16le').toString('base64');
+    const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', script], { windowsHide: true });
+    let out = '', err = '';
+    const t = setTimeout(() => { ps.kill(); resolve({ ok: false, error: 'timeout' }); }, 20000);
+    ps.stdout.on('data', (d) => (out += d));
+    ps.stderr.on('data', (d) => (err += d));
+    ps.on('error', (e) => { clearTimeout(t); resolve({ ok: false, error: e.message }); });
+    ps.on('close', () => {
+      clearTimeout(t);
+      try { resolve(JSON.parse(out.trim().split(/\r?\n/).pop())); } catch { resolve({ ok: false, error: (err || out).slice(0, 300) }); }
+    });
+    const match = lang === 'ar' ? 'Arab|عرب' : 'English|إنجليز|انجليز';
+    ps.stdin.end(JSON.stringify({ strokes, match }));
+  });
+}
+
+// 2) التعرف أونلاين (جوجل) — بيشتغل بس لو المستخدم فعّله
+async function hwrOnline(strokes, lang, w, h) {
+  try {
+    const ink = strokes.map((s) => { const xs = [], ys = []; for (let i = 0; i < s.length - 1; i += 2) { xs.push(Math.round(s[i])); ys.push(Math.round(s[i + 1])); } return [xs, ys]; });
+    const r = await fetch('https://inputtools.google.com/request?ime=handwriting&app=mobilesearch&cs=1&oe=UTF-8', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ options: 'enable_pre_space', requests: [{ writing_guide: { writing_area_width: Math.round(w), writing_area_height: Math.round(h) }, ink, language: lang === 'ar' ? 'ar' : 'en' }] }),
+    });
+    const j = await r.json();
+    if (j[0] !== 'SUCCESS') return { ok: false, error: 'online-failed' };
+    return { ok: true, text: j[1][0][1][0] || '', candidates: j[1][0][1].slice(0, 5), used: 'online' };
+  } catch (e) { return { ok: false, error: 'offline' }; }
+}
+
+ipcMain.handle('hwr', async (_e, { strokes, lang, online, w, h }) => {
+  const win1 = await hwrWindows(strokes, lang);
+  if (win1.ok && win1.text && win1.text.trim()) return win1;
+  if (online) {
+    const r = await hwrOnline(strokes, lang, w, h);
+    if (r.ok) return r;
+    return { ...r, winError: win1.error || 'empty' };
+  }
+  return { ok: false, error: win1.error || 'empty', recognizers: win1.recognizers };
+});
+
+/* ---------- مشاركة الشرح بكود QR (على نفس الواي فاي) ---------- */
+let shareSrv = null;
+const shared = { token: '', name: '', bytes: null };
+function lanAddresses() {
+  const os = require('os');
+  const out = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    for (const a of list || []) if (a.family === 'IPv4' && !a.internal && !/^169\.254/.test(a.address)) out.push({ name, address: a.address });
+  }
+  // نقدّم الواي فاي والشبكات المنزلية
+  return out.sort((a, b) => (/^192\.168/.test(b.address) - /^192\.168/.test(a.address)) || (/wi-?fi|wlan/i.test(b.name) - /wi-?fi|wlan/i.test(a.name)));
+}
+ipcMain.handle('share-start', async (_e, { name, bytes }) => {
+  shared.token = require('crypto').randomBytes(6).toString('hex');
+  shared.name = name;
+  shared.bytes = Buffer.from(bytes);
+  if (!shareSrv) {
+    const http = require('http');
+    shareSrv = http.createServer((req, res) => {
+      const u = decodeURIComponent(req.url || '');
+      if (!shared.bytes || !u.startsWith('/' + shared.token)) { res.writeHead(404); res.end('Not found'); return; }
+      if (u.endsWith('.pdf')) {
+        res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': shared.bytes.length, 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(shared.name)}.pdf` });
+        res.end(shared.bytes);
+        return;
+      }
+      const link = `/${shared.token}/${encodeURIComponent(shared.name)}.pdf`;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><html lang="ar" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${shared.name.replace(/[<>&]/g, '')}</title><body style="font-family:system-ui;background:#16112b;color:#fff;text-align:center;padding:40px 20px"><h2>BAM Board</h2><p>${shared.name.replace(/[<>&]/g, '')}</p><a href="${link}" style="display:inline-block;margin-top:20px;padding:14px 26px;border-radius:14px;background:#b59cff;color:#16112b;font-weight:700;text-decoration:none">تحميل الشرح PDF</a></body></html>`);
+    });
+    await new Promise((r) => shareSrv.listen(0, '0.0.0.0', r));
+  }
+  const port = shareSrv.address().port;
+  return { ok: true, urls: lanAddresses().map((a) => `http://${a.address}:${port}/${shared.token}`) };
+});
+ipcMain.handle('share-stop', () => {
+  shared.bytes = null; shared.token = '';
+  if (shareSrv) { shareSrv.close(); shareSrv = null; }
+  return true;
 });
 
 ipcMain.on('set-title', (_e, title) => { if (win) win.setTitle(title); });
