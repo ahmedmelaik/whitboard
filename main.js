@@ -381,47 +381,6 @@ ipcMain.handle('hwr', async (_e, { strokes, lang, online, w, h }) => {
   return { ok: false, error: win1.error || 'empty', recognizers: win1.recognizers };
 });
 
-/* ---------- مشاركة الشرح بكود QR (على نفس الواي فاي) ---------- */
-let shareSrv = null;
-const shared = { token: '', name: '', bytes: null };
-function lanAddresses() {
-  const os = require('os');
-  const out = [];
-  for (const [name, list] of Object.entries(os.networkInterfaces())) {
-    for (const a of list || []) if (a.family === 'IPv4' && !a.internal && !/^169\.254/.test(a.address)) out.push({ name, address: a.address });
-  }
-  // نقدّم الواي فاي والشبكات المنزلية
-  return out.sort((a, b) => (/^192\.168/.test(b.address) - /^192\.168/.test(a.address)) || (/wi-?fi|wlan/i.test(b.name) - /wi-?fi|wlan/i.test(a.name)));
-}
-ipcMain.handle('share-start', async (_e, { name, bytes }) => {
-  shared.token = require('crypto').randomBytes(6).toString('hex');
-  shared.name = name;
-  shared.bytes = Buffer.from(bytes);
-  if (!shareSrv) {
-    const http = require('http');
-    shareSrv = http.createServer((req, res) => {
-      const u = decodeURIComponent(req.url || '');
-      if (!shared.bytes || !u.startsWith('/' + shared.token)) { res.writeHead(404); res.end('Not found'); return; }
-      if (u.endsWith('.pdf')) {
-        res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': shared.bytes.length, 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(shared.name)}.pdf` });
-        res.end(shared.bytes);
-        return;
-      }
-      const link = `/${shared.token}/${encodeURIComponent(shared.name)}.pdf`;
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<!doctype html><html lang="ar" dir="rtl"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${shared.name.replace(/[<>&]/g, '')}</title><body style="font-family:system-ui;background:#16112b;color:#fff;text-align:center;padding:40px 20px"><h2>BAM Board</h2><p>${shared.name.replace(/[<>&]/g, '')}</p><a href="${link}" style="display:inline-block;margin-top:20px;padding:14px 26px;border-radius:14px;background:#b59cff;color:#16112b;font-weight:700;text-decoration:none">تحميل الشرح PDF</a></body></html>`);
-    });
-    await new Promise((r) => shareSrv.listen(0, '0.0.0.0', r));
-  }
-  const port = shareSrv.address().port;
-  return { ok: true, urls: lanAddresses().map((a) => `http://${a.address}:${port}/${shared.token}`) };
-});
-ipcMain.handle('share-stop', () => {
-  shared.bytes = null; shared.token = '';
-  if (shareSrv) { shareSrv.close(); shareSrv = null; }
-  return true;
-});
-
 ipcMain.on('set-title', (_e, title) => { if (win) win.setTitle(title); });
 
 /* ---------- التحديث التلقائي (من GitHub Releases) ---------- */

@@ -254,10 +254,45 @@ function drawObj(ctx, o) {
   else if (o.type === 'image') drawImage(ctx, o);
 }
 
-function drawStroke(ctx, o) {
+// الخطوط بتتحسب مرة واحدة (Path2D) وتتخزن، فإعادة الرسم بعد كده سريعة
+const pathCache = new WeakMap();
+
+function strokeGeom(o) {
   const pts = o.pts;
-  if (!pts || !pts.length) return;
   const w = strokeWidth(o);
+  const sens = o.ps == null ? 0.65 : o.ps;
+  const key = `${pts.length}|${w}|${sens}|${o.pr ? 1 : 0}|${o.tool}`;
+  const c = pathCache.get(o);
+  if (c && c.pts === pts && c.key === key) return c;
+  const g = { pts, key, fills: [], strokes: [], lw: w };
+  const tiny = pts.every((p) => Math.abs(p[0] - pts[0][0]) < 0.5 && Math.abs(p[1] - pts[0][1]) < 0.5);
+  if (tiny) {
+    const r = (o.pr && o.tool === 'pen' ? pressureWidth(w, pts[0][2], sens) : w) / 2;
+    const d = new Path2D();
+    d.arc(pts[0][0], pts[0][1], r, 0, Math.PI * 2);
+    g.fills.push(d);
+  } else if (o.tool === 'brush') {
+    nibPath(g, pts, w, o.pr ? sens : 0);
+  } else if (o.pr && o.tool === 'pen') {
+    varStrokePath(g, pts, w, sens);
+  } else {
+    const d = new Path2D();
+    d.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2;
+      d.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+    }
+    const l = pts[pts.length - 1];
+    d.lineTo(l[0], l[1]);
+    g.strokes.push(d);
+  }
+  if (!o._live) pathCache.set(o, g);
+  return g;
+}
+
+function drawStroke(ctx, o) {
+  if (!o.pts || !o.pts.length) return;
+  const g = strokeGeom(o);
   ctx.save();
   if (o.tool === 'eraser') {
     ctx.globalCompositeOperation = 'destination-out';
@@ -265,33 +300,15 @@ function drawStroke(ctx, o) {
   } else {
     ctx.strokeStyle = ctx.fillStyle = o.color;
   }
-  if (o.tool === 'highlighter') ctx.globalAlpha = 0.35;
+  if (o.tool === 'highlighter' && !o._opaque) ctx.globalAlpha = 0.35;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  const sens = o.ps == null ? 0.65 : o.ps;
-
-  const tiny = pts.every((p) => Math.abs(p[0] - pts[0][0]) < 0.5 && Math.abs(p[1] - pts[0][1]) < 0.5);
-  if (tiny) {
-    const r = (o.pr && o.tool === 'pen' ? pressureWidth(w, pts[0][2], sens) : w) / 2;
-    ctx.beginPath();
-    ctx.arc(pts[0][0], pts[0][1], r, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (o.tool === 'brush') {
-    drawNib(ctx, pts, w, o.pr ? sens : 0);
-  } else if (o.pr && o.tool === 'pen') {
-    drawVarStroke(ctx, pts, w, sens);
-  } else {
-    ctx.lineWidth = w;
-    ctx.beginPath();
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length - 1; i++) {
-      const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2;
-      ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
-    }
-    const l = pts[pts.length - 1];
-    ctx.lineTo(l[0], l[1]);
-    ctx.stroke();
+  for (const f of g.fills) ctx.fill(f, 'nonzero');
+  if (g.strokes.length) {
+    ctx.lineWidth = g.lw;
+    for (const st of g.strokes) ctx.stroke(st);
   }
+  if (g.thin) { ctx.lineWidth = g.thinW; ctx.stroke(g.thin); }
   ctx.restore();
 }
 
@@ -328,50 +345,76 @@ function addQuad(ctx, q) {
 }
 
 // قلم بضغط (Wacom / Huawei / Surface): شكل واحد مملوء بسُمك متغيّر وناعم
-function drawVarStroke(ctx, raw, w, sens) {
+// (حدود الخط من الناحيتين + أطراف مدوّرة، ودواير بس عند اللفات الحادة)
+function varStrokePath(g, raw, w, sens) {
   const pts = smoothSample(raw);
-  ctx.beginPath();
-  let pr = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const [x, y, p] = pts[i];
-    const r = pressureWidth(w, p, sens) / 2;
-    ctx.moveTo(x + r, y);
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    if (i > 0) {
-      const [ax, ay] = pts[i - 1];
-      const len = Math.hypot(x - ax, y - ay);
-      if (len > 0.01) {
-        const nx = -(y - ay) / len, ny = (x - ax) / len;
-        addQuad(ctx, [[ax + nx * pr, ay + ny * pr], [x + nx * r, y + ny * r], [x - nx * r, y - ny * r], [ax - nx * pr, ay - ny * pr]]);
-      }
+  const n = pts.length;
+  const R = pts.map((q) => pressureWidth(w, q[2], sens) / 2);
+  const body = new Path2D(), joins = new Path2D();
+  if (n < 2) { body.arc(pts[0][0], pts[0][1], R[0], 0, Math.PI * 2); g.fills.push(body); return; }
+  const L = new Array(n), Rr = new Array(n), A = new Array(n);
+  let prevA = null;
+  for (let i = 0; i < n; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+    let tx = b[0] - a[0], ty = b[1] - a[1];
+    const len = Math.hypot(tx, ty);
+    let ang;
+    if (len < 1e-6) ang = prevA == null ? 0 : prevA;
+    else ang = Math.atan2(ty, tx);
+    A[i] = ang;
+    const nx = -Math.sin(ang), ny = Math.cos(ang);
+    L[i] = [pts[i][0] + nx * R[i], pts[i][1] + ny * R[i]];
+    Rr[i] = [pts[i][0] - nx * R[i], pts[i][1] - ny * R[i]];
+    // لفة حادة: الحدود الداخلية بتتطوي، فنحط دايرة تسد المكان
+    if (prevA != null) {
+      let da = Math.abs(ang - prevA);
+      if (da > Math.PI) da = 2 * Math.PI - da;
+      const step = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) || 0.01;
+      if (da * R[i] > step * 0.6) { joins.moveTo(pts[i][0] + R[i], pts[i][1]); joins.arc(pts[i][0], pts[i][1], R[i], 0, Math.PI * 2); }
     }
-    pr = r;
+    prevA = ang;
   }
-  ctx.fill('nonzero');
+  body.moveTo(L[0][0], L[0][1]);
+  for (let i = 1; i < n; i++) body.lineTo(L[i][0], L[i][1]);
+  const ae = A[n - 1] + Math.PI / 2;
+  body.arc(pts[n - 1][0], pts[n - 1][1], R[n - 1], ae, ae - Math.PI, true);
+  for (let i = n - 1; i >= 0; i--) body.lineTo(Rr[i][0], Rr[i][1]);
+  const as = A[0] + Math.PI / 2;
+  body.arc(pts[0][0], pts[0][1], R[0], as + Math.PI, as, true);
+  body.closePath();
+  g.fills.push(body, joins);
 }
+// للتوافق مع أي كود قديم
+function drawVarStroke(ctx, raw, w, sens) { const g = { fills: [] }; varStrokePath(g, raw, w, sens); for (const f of g.fills) ctx.fill(f); }
 
-// ريشة خط (سن مائل 45 درجة) — السُّمك يتغير حسب اتجاه الحركة والضغط
-function drawNib(ctx, raw, w, sens) {
+function nibPath(g, raw, w, sens) {
   const pts = smoothSample(raw);
   const ang = -Math.PI / 4;
   const ux = Math.cos(ang) / 2, uy = Math.sin(ang) / 2;
   const wid = (p) => (sens ? pressureWidth(w, p, sens) : w);
-  ctx.beginPath();
+  const body = new Path2D();
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1], b = pts[i];
     const wa = wid(a[2]), wb = wid(b[2]);
-    addQuad(ctx, [
+    const q = [
       [a[0] + ux * wa, a[1] + uy * wa], [b[0] + ux * wb, b[1] + uy * wb],
       [b[0] - ux * wb, b[1] - uy * wb], [a[0] - ux * wa, a[1] - uy * wa],
-    ]);
+    ];
+    let area = 0;
+    for (let k = 0; k < 4; k++) { const m = q[k], n = q[(k + 1) % 4]; area += m[0] * n[1] - n[0] * m[1]; }
+    if (area < 0) q.reverse();
+    body.moveTo(q[0][0], q[0][1]);
+    for (let k = 1; k < 4; k++) body.lineTo(q[k][0], q[k][1]);
+    body.closePath();
   }
-  ctx.fill('nonzero');
-  ctx.lineWidth = Math.max(1, w * 0.14);
-  ctx.beginPath();
-  ctx.moveTo(pts[0][0], pts[0][1]);
-  for (const p of pts) ctx.lineTo(p[0], p[1]);
-  ctx.stroke();
+  const line = new Path2D();
+  line.moveTo(pts[0][0], pts[0][1]);
+  for (const p of pts) line.lineTo(p[0], p[1]);
+  g.fills.push(body);
+  g.thin = line;
+  g.thinW = Math.max(1, w * 0.14);
 }
+function drawNib(ctx, raw, w, sens) { const g = { fills: [] }; nibPath(g, raw, w, sens); for (const f of g.fills) ctx.fill(f); ctx.lineWidth = g.thinW; ctx.stroke(g.thin); }
 
 function arrowHead(ctx, x1, y1, x2, y2, size) {
   const len = Math.max(12, size * 4);
@@ -599,6 +642,8 @@ function applyXform(o, orig, fx, s = 1) {
    الصفحات في الواجهة
    ========================================================= */
 
+// أقصى عدد بكسلات للكانفاس الواحد: أكتر من كده الزووم بيبقى تقيل على كروت الشاشة الضعيفة
+const MAX_CANVAS_PX = 6e6;
 function resFactor() {
   return Math.min(S.zoom * (window.devicePixelRatio || 1), 2.5);
 }
@@ -610,6 +655,8 @@ function createPageDom(p) {
   const ink = document.createElement('canvas');
   const live = document.createElement('canvas');
   live.className = 'live';
+  // كانفاس سريع للكتابة (أقل تأخير مع القلم)
+  try { live.getContext('2d', { desynchronized: true }); } catch { /* ignore */ }
   const label = document.createElement('div');
   label.className = 'page-label';
   wrap.append(bg, ink, live, label);
@@ -686,7 +733,7 @@ function refreshVisibility() {
 function activate(p, d) {
   const [w, h] = dims(p);
   // الصفحة الكبيرة: بنحدد حجم الكانفاس عشان الذاكرة
-  const res = Math.min(resFactor(), Math.sqrt(14e6 / (w * h)));
+  const res = Math.min(resFactor(), Math.sqrt(MAX_CANVAS_PX / (w * h)));
   for (const c of [d.bg, d.ink, d.live]) {
     c.width = Math.round(w * res);
     c.height = Math.round(h * res);
@@ -703,6 +750,18 @@ function deactivate(d) {
   for (const c of [d.bg, d.ink, d.live]) { c.width = 1; c.height = 1; }
   d.active = false;
   d.res = 0;
+}
+
+// كانفاس الكتابة من غير ما نمسحه (عشان نضيف الخط الجديد بس)
+function inkCtx(d) {
+  const ctx = d.ink.getContext('2d');
+  ctx.setTransform(d.res, 0, 0, d.res, 0, 0);
+  return ctx;
+}
+function liveCtx(d) {
+  const ctx = d.live.getContext('2d');
+  ctx.setTransform(d.res, 0, 0, d.res, 0, 0);
+  return ctx;
 }
 
 function ctxFor(canvas, d) {
@@ -736,7 +795,14 @@ function renderAllInk() { for (const p of S.pages) renderInk(p); }
 
 function clearLive(p) {
   const d = dom.get(p.id);
-  if (d && d.active) ctxFor(d.live, d);
+  if (d && d.active) { ctxFor(d.live, d); d.live.style.opacity = ''; }
+}
+
+// بيضيف عنصر واحد على الصفحة من غير ما يعيد رسم الصفحة كلها
+function addToInk(p, o) {
+  const d = dom.get(p.id);
+  if (!d || !d.active) return;
+  drawObj(inkCtx(d), o);
 }
 
 function updatePageUI() {
@@ -1125,11 +1191,15 @@ function onUp(e, p, cancelled) {
   const o = dr.obj;
   let keep = !cancelled;
   if (o.type === 'shape') keep = keep && Math.hypot(o.x2 - o.x1, o.y2 - o.y1) > 2;
+  delete o._live;
   if (keep) {
     p.objects.push(o);
     pushUndo({ t: 'add', pid: p.id, obj: o });
+    // الممحاة اترسمت على الصفحة أول بأول، والباقي بنضيفه لوحده
+    if (!(o.type === 'stroke' && o.tool === 'eraser')) addToInk(p, o);
+  } else {
+    renderInk(p);
   }
-  renderInk(p);
   clearLive(p);
   if (S.tool === 'eraser') showEraserCursor(e, p);
 }
@@ -1155,7 +1225,7 @@ function snapHeld(dr) {
   const p = dr.p;
   p.objects.push(obj);
   pushUndo({ t: 'add', pid: p.id, obj });
-  renderInk(p);
+  addToInk(p, obj);
   clearLive(p);
   if (navigator.vibrate) navigator.vibrate(15);
 }
@@ -1340,13 +1410,26 @@ function scheduleLive() {
     const { p, obj } = drawing;
     const d = dom.get(p.id);
     if (!d.active) return;
-    const ctx = ctxFor(d.live, d);
-    if (drawing.compass) { drawCompassGuide(ctx, drawing); if (obj) drawObj(ctx, obj); return; }
-    if (obj.tool === 'eraser') {
-      renderInk(p, obj);
-      if (drawing.hover) drawEraserRing(ctx, drawing.hover, p);
+    if (drawing.compass) { drawCompassGuide(ctxFor(d.live, d), drawing); if (obj) drawObj(liveCtx(d), obj); return; }
+    if (obj.type === 'stroke') {
+      // بنرسم آخر حتة بس من الخط (مش الخط كله كل مرة)
+      const from = Math.max(0, (drawing.drawn || 0) - 3);
+      const part = { ...obj, pts: obj.pts.slice(from), _live: true };
+      if (obj.tool === 'eraser') {
+        drawObj(inkCtx(d), part);
+        const lc = ctxFor(d.live, d);
+        if (drawing.hover) drawEraserRing(lc, drawing.hover, p);
+      } else {
+        if (!drawing.drawn) {
+          ctxFor(d.live, d);
+          d.live.style.opacity = obj.tool === 'highlighter' ? '0.35' : '';
+        }
+        part._opaque = true;
+        drawObj(liveCtx(d), part);
+      }
+      drawing.drawn = obj.pts.length;
     } else {
-      drawObj(ctx, obj);
+      drawObj(ctxFor(d.live, d), obj);
     }
   });
 }
@@ -1906,7 +1989,13 @@ function changed(save = true) {
   dirty = true;
   setSaveState('saving');
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveCurrent, 800);
+  saveTimer = setTimeout(idleSave, 2000);
+}
+// الحفظ بيستنى لحد ما تبطّل كتابة، عشان ما يقطعش الخط
+function idleSave() {
+  if (drawing) { saveTimer = setTimeout(idleSave, 1200); return; }
+  if (window.requestIdleCallback) requestIdleCallback(() => saveCurrent(), { timeout: 1500 });
+  else saveCurrent();
 }
 
 function setSaveState(st) {
@@ -1931,13 +2020,15 @@ function boardThumb() {
 }
 
 // بيحفظ السبورة الحالية فوراً (لو فيها تعديل)
-async function saveCurrent() {
+let thumbCache = '', thumbAt = 0, thumbStale = false, thumbFor = '';
+async function saveCurrent(full = false) {
   clearTimeout(saveTimer);
+  if (full && thumbStale) dirty = true;
   if (!dirty) return saving;
   if (saving) { await saving; if (!dirty) return; }
   dirty = false;
   S.updated = Date.now();
-  const meta = { id: S.boardId, name: S.name, created: S.created, updated: S.updated, pages: S.pages.length, thumb: boardThumb(), folder: S.folder || '', pinned: !!S.pinned };
+  const meta = { id: S.boardId, name: S.name, created: S.created, updated: S.updated, pages: S.pages.length, thumb: (full || !thumbCache || thumbFor !== S.boardId || Date.now() - thumbAt > 20000) ? (thumbStale = false, thumbAt = Date.now(), thumbFor = S.boardId, thumbCache = boardThumb()) : (thumbStale = true, thumbCache), folder: S.folder || '', pinned: !!S.pinned };
   saving = (async () => {
     try {
       await store.save(meta, JSON.stringify(serialize()));
@@ -1951,7 +2042,7 @@ async function saveCurrent() {
   })();
   return saving;
 }
-const flushSave = () => saveCurrent();
+const flushSave = () => saveCurrent(true);
 
 function saveSettings() {
   const { tool, shape, color, size, eraserMode, pressureOn, sens, sim, penOnly, theme, autoShape, barrel, favs } = S;

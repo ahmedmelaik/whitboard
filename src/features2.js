@@ -1,4 +1,4 @@
-// BAM Board 1.4 — شاشة الطلبة، إعادة الشرح، قوالب المواد، ستيكرز، كونيا، روابط، QR، تصحيح، ملاحظات، تحويل الخط
+// BAM Board 1.4 — شاشة الطلبة، إعادة الشرح، قوالب المواد، ستيكرز، كونيا، روابط، تصحيح، ملاحظات، تحويل الخط
 // بيتحمّل بعد app.js و features.js وبيستخدم نفس المتغيرات.
 
 /* =========================================================
@@ -257,7 +257,20 @@ window.addEventListener('pointerdown', (e) => {
    قوالب المواد
    ========================================================= */
 
-function openLibrary() {
+// ملف القوالب كبير، فبنحمّله أول مرة تفتح المكتبة بس
+let tplLoading = null;
+function loadTemplates() {
+  if (window.BAM_TEMPLATES) return Promise.resolve();
+  return tplLoading || (tplLoading = new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = 'templates.js';
+    sc.onload = res;
+    sc.onerror = () => { tplLoading = null; rej(new Error('templates')); };
+    document.head.appendChild(sc);
+  }));
+}
+async function openLibrary() {
+  try { await loadTemplates(); } catch { toast('مقدرتش أحمّل القوالب'); return; }
   const g = $('#libGrid');
   if (!g.childElementCount) {
     for (const t of window.BAM_TEMPLATES || []) {
@@ -456,71 +469,6 @@ const _drawRuler = drawRuler;
 window.drawRuler = function () { _drawRuler(); if (sqSt.on) drawSetSquare(); };
 
 /* =========================================================
-   مشاركة PDF بكود QR
-   ========================================================= */
-
-async function buildPdfBytes() {
-  await imagesReady();
-  await document.fonts.ready;
-  const { jsPDF } = window.jspdf;
-  let doc = null;
-  for (const p of S.pages) {
-    const cv = renderExport(p, p.orient === 'board' ? 1.2 : 1.6, true);
-    const fmt = p.orient === 'board' ? [1190, 744] : 'a4';
-    const ori = p.orient === 'board' ? 'landscape' : p.orient;
-    if (!doc) doc = new jsPDF({ orientation: ori, unit: 'pt', format: fmt, compress: true });
-    else doc.addPage(fmt, ori);
-    doc.addImage(cv.toDataURL('image/jpeg', 0.85), 'JPEG', 0, 0, doc.internal.pageSize.getWidth(), doc.internal.pageSize.getHeight(), undefined, 'FAST');
-  }
-  doc.setProperties({ title: S.name });
-  return new Uint8Array(doc.output('arraybuffer'));
-}
-
-let shareUrls = [];
-async function openShare() {
-  if (!window.native || !window.native.shareStart) { toast('المشاركة بـ QR شغالة في برنامج الويندوز بس'); return; }
-  toast('بجهّز الـ PDF...', 8000);
-  try {
-    const bytes = await buildPdfBytes();
-    const r = await window.native.shareStart(sanitize(S.name) || 'شرح', bytes);
-    $('#toast').classList.add('hidden');
-    shareUrls = r.urls || [];
-    if (!shareUrls.length) { toast('الجهاز مش متوصل بشبكة. وصّله بالواي فاي الأول', 4000); window.native.shareStop(); return; }
-    const ips = $('#shareIps');
-    ips.innerHTML = '';
-    ips.classList.toggle('hidden', shareUrls.length < 2);
-    shareUrls.forEach((u, i) => {
-      const b = document.createElement('button');
-      b.textContent = u.replace(/^http:\/\/|:\d+.*$/g, '');
-      b.onclick = () => showQr(i);
-      ips.appendChild(b);
-    });
-    showQr(0);
-    $('#shareModal').classList.remove('hidden');
-  } catch (err) {
-    console.error(err);
-    toast('مقدرتش أشارك الشرح: ' + err.message, 4000);
-  }
-}
-function showQr(i) {
-  const url = shareUrls[i];
-  $$('#shareIps button').forEach((b, k) => b.classList.toggle('active', k === i));
-  $('#shareUrl').textContent = url;
-  const qr = qrcode(0, 'M');
-  qr.addData(url);
-  qr.make();
-  const n = qr.getModuleCount(), cv = $('#qrCanvas'), ctx = cv.getContext('2d');
-  const cell = Math.floor(cv.width / (n + 4)), off = Math.floor((cv.width - cell * n) / 2);
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
-  ctx.fillStyle = '#111';
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) ctx.fillRect(off + c * cell, off + r * cell, cell, cell);
-}
-function closeShare() {
-  $('#shareModal').classList.add('hidden');
-  if (window.native && window.native.shareStop) window.native.shareStop();
-}
-
-/* =========================================================
    تصحيح الواجبات
    ========================================================= */
 
@@ -639,21 +587,19 @@ Object.assign(actions, {
   'do-link': doLink,
   'link-remove': () => { if (S.sel) setLinkOnSelection(null); $('#linkModal').classList.add('hidden'); },
   'close-link': () => $('#linkModal').classList.add('hidden'),
-  'share': openShare,
-  'close-share': closeShare,
   'grading': startGrading,
   'hwr': convertHandwriting,
   'settings': openSettings,
   'close-settings': () => $('#settingsModal').classList.add('hidden'),
 });
 
-const MODALS2 = ['#libraryModal', '#stickersModal', '#linkModal', '#shareModal', '#settingsModal'];
+const MODALS2 = ['#libraryModal', '#stickersModal', '#linkModal', '#settingsModal'];
 for (const id of MODALS2) {
-  $(id).addEventListener('pointerdown', (e) => { if (e.target === $(id)) (id === '#shareModal' ? closeShare() : $(id).classList.add('hidden')); });
+  $(id).addEventListener('pointerdown', (e) => { if (e.target === $(id)) $(id).classList.add('hidden'); });
 }
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  for (const id of MODALS2) if (!$(id).classList.contains('hidden')) { id === '#shareModal' ? closeShare() : $(id).classList.add('hidden'); e.stopImmediatePropagation(); return; }
+  for (const id of MODALS2) if (!$(id).classList.contains('hidden')) { $(id).classList.add('hidden'); e.stopImmediatePropagation(); return; }
   if (replay.p) { stopReplay(); e.stopImmediatePropagation(); }
 }, true);
 ['#linkPage', '#linkUrl'].forEach((id) => $(id).addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') doLink(); }));
@@ -666,4 +612,4 @@ window.updateSelUI = function () { _updateSelUI(); updateHwrUI(); };
 
 window.addEventListener('load', () => { updateHwrUI(); refreshNotes(); });
 
-window.__wb && Object.assign(window.__wb, { startReplay, stopReplay, replay, insertTemplate, insertSticker, insertGrade, toggleSetSquare, setSquareSnapStart, sqSt, convertHandwriting, hwr, buildPdfBytes, toggleAudience, aud, followLink });
+window.__wb && Object.assign(window.__wb, { startReplay, stopReplay, replay, insertTemplate, insertSticker, insertGrade, toggleSetSquare, setSquareSnapStart, sqSt, convertHandwriting, hwr, toggleAudience, aud, followLink });

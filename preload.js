@@ -12,8 +12,6 @@ contextBridge.exposeInMainWorld('native', {
   displays: () => ipcRenderer.invoke('displays'),
   openUrl: (url) => ipcRenderer.send('open-url', url),
   hwr: (req) => ipcRenderer.invoke('hwr', req),
-  shareStart: (name, bytes) => ipcRenderer.invoke('share-start', { name, bytes }),
-  shareStop: () => ipcRenderer.invoke('share-stop'),
   sync: {
     get: () => ipcRenderer.invoke('sync-get'),
     set: (dir) => ipcRenderer.invoke('sync-set', dir),
