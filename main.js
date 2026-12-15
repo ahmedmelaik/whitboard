@@ -12,7 +12,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 600,
     title: 'السبورة البيضاء',
-    backgroundColor: '#e9ecf1',
+    backgroundColor: '#0d0a19',
     icon: path.join(__dirname, 'build', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -22,6 +22,8 @@ function createWindow() {
   });
   Menu.setApplicationMenu(null);
   win.maximize();
+  // نمنع زووم الصفحة كلها؛ الزووم بالصباعين بيتعمل جوه السبورة نفسها
+  win.webContents.setVisualZoomLevelLimits(1, 1);
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
 }
 
