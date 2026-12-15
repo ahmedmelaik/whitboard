@@ -11,7 +11,7 @@
   --base: #0d0a19;
   --glow-a: rgba(107, 63, 214, .55);
   --glow-b: rgba(60, 31, 134, .45);
-  --glass: rgba(27, 22, 48, .55);
+  --glass: rgba(27, 22, 48, .9);
   --glass-strong: rgba(30, 24, 53, .86);
   --edge-top: rgba(255, 255, 255, .2);
   --edge: rgba(255, 255, 255, .08);
@@ -35,7 +35,7 @@
   --base: #eceef6;
   --glow-a: rgba(220, 212, 255, .9);
   --glow-b: rgba(233, 240, 255, .95);
-  --glass: rgba(241, 242, 249, .66);
+  --glass: rgba(241, 242, 249, .94);
   --glass-strong: rgba(243, 244, 250, .94);
   --edge-top: rgba(255, 255, 255, .95);
   --edge: rgba(20, 20, 60, .07);
@@ -79,7 +79,6 @@ select, input, textarea { font-family: inherit; font-size: inherit; color: inher
 /* ===== الزجاج ===== */
 .glass {
   background: var(--glass);
-  backdrop-filter: blur(24px) saturate(150%);
   border: 1px solid var(--edge);
   border-top-color: var(--edge-top);
   border-radius: 18px;
@@ -443,3 +442,7 @@ body.replaying #viewport { box-shadow: 0 0 0 2px var(--accent); }
 .hwr-opts { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--edge); }
 .hwr-opts.disabled { opacity: .45; pointer-events: none; }
 .hwr-btn { width: 100%; justify-content: center; margin-top: 8px; border: 1px solid var(--accent); color: var(--accent); gap: 7px; }
+
+/* دايرة الممحاة */
+#eraserRing { position: fixed; left: 0; top: 0; display: none; pointer-events: none; z-index: 40; border-radius: 50%; border: 1.5px solid #8c7af2; background: rgba(255, 255, 255, .4); will-change: transform; }
+#eraserRing.obj { background: rgba(255, 120, 140, .25); }

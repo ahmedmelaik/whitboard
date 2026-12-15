@@ -583,12 +583,17 @@ async function imagesReady() {
 }
 
 /* ---------------- حدود العناصر واللمس ---------------- */
+const bboxCache = new WeakMap();
 function bbox(o) {
   if (o.type === 'stroke') {
+    const c = bboxCache.get(o.pts);
+    if (c && c.k === o.size + '|' + o.tool + '|' + o.pr) return c.b;
     const w = strokeWidth(o) / 2 * (o.pr ? 1.9 : 1);
     let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
     for (const p of o.pts) { if (p[0] < l) l = p[0]; if (p[0] > r) r = p[0]; if (p[1] < t) t = p[1]; if (p[1] > b) b = p[1]; }
-    return { l: l - w, t: t - w, r: r + w, b: b + w };
+    const bb = { l: l - w, t: t - w, r: r + w, b: b + w };
+    if (!o._live) bboxCache.set(o.pts, { k: o.size + '|' + o.tool + '|' + o.pr, b: bb });
+    return bb;
   }
   if (o.type === 'shape') {
     const s = o.size / 2 + (o.shape.includes('arrow') || o.shape === 'axes' ? o.size * 2 + 6 : 0);
@@ -610,6 +615,8 @@ function hitObj(o, x, y, tol) {
   if (o.type === 'stroke') {
     if (o.tool === 'eraser') return false;
     const w = strokeWidth(o) / 2 + tol;
+    const bb = bbox(o);
+    if (x < bb.l - tol || x > bb.r + tol || y < bb.t - tol || y > bb.b + tol) return false;
     const pts = o.pts;
     if (pts.length === 1) return Math.hypot(x - pts[0][0], y - pts[0][1]) < w;
     for (let i = 1; i < pts.length; i++)
@@ -662,9 +669,10 @@ function createPageDom(p) {
   wrap.append(bg, ink, live, label);
   live.addEventListener('pointerdown', (e) => onDown(e, p));
   live.addEventListener('pointermove', (e) => onMove(e, p));
+  if ('onpointerrawupdate' in window) live.addEventListener('pointerrawupdate', (e) => onRawMove(e, p));
   live.addEventListener('pointerup', (e) => onUp(e, p));
   live.addEventListener('pointercancel', (e) => onUp(e, p, true));
-  live.addEventListener('pointerleave', () => { if (!drawing && !laser.down && !selDrag) { clearLive(p); if (S.sel && S.sel.pid === p.id) renderSelection(); } });
+  live.addEventListener('pointerleave', () => { hideEraserCursor(); if (!drawing && !laser.down && !selDrag) { clearLive(p); if (S.sel && S.sel.pid === p.id) renderSelection(); } });
   live.addEventListener('contextmenu', (e) => e.preventDefault());
   const d = { wrap, bg, ink, live, label, active: false, res: 0 };
   dom.set(p.id, d);
@@ -787,8 +795,17 @@ function renderInk(p, extra) {
   const d = dom.get(p.id);
   if (!d || !d.active) return;
   const ctx = ctxFor(d.ink, d);
-  for (const o of p.objects) drawObj(ctx, o);
+  for (const o of p.objects) if (!inkSkip || !inkSkip.has(o)) drawObj(ctx, o);
   if (extra) drawObj(ctx, extra);
+}
+let inkSkip = null;
+// إعادة رسم الصفحة مرة واحدة بس في كل فريم
+const inkPending = new Set();
+let inkRaf = 0;
+function scheduleInk(p) {
+  inkPending.add(p);
+  if (inkRaf) return;
+  inkRaf = requestAnimationFrame(() => { inkRaf = 0; for (const q of inkPending) renderInk(q); inkPending.clear(); });
 }
 
 function renderAllInk() { for (const p of S.pages) renderInk(p); }
@@ -1013,16 +1030,22 @@ let drawing = null; // { p, obj, snap, ... }
 let liveRaf = 0;
 let penSeen = false;
 
+// مكان الصفحة على الشاشة بيتحفظ طول ما القلم نازل، عشان ما نحسبوش مع كل نقطة
+function pageRect(d) { return d._rc || d.live.getBoundingClientRect(); }
+function lockRect(p) { const d = dom.get(p.id); if (d) d._rc = d.live.getBoundingClientRect(); }
+function unlockRects() { for (const d of dom.values()) d._rc = null; }
+host.addEventListener('scroll', unlockRects, { passive: true });
+
 function clientToPage(cx, cy, p) {
   const d = dom.get(p.id);
-  const r = d.live.getBoundingClientRect();
+  const r = pageRect(d);
   const [w, h] = dims(p);
   return [(cx - r.left) / r.width * w, (cy - r.top) / r.height * h];
 }
 
 function pageScale(p) {
   const d = dom.get(p.id);
-  return d.live.getBoundingClientRect().width / dims(p)[0];
+  return pageRect(d).width / dims(p)[0];
 }
 
 function notePen(e) {
@@ -1042,6 +1065,7 @@ function cancelDrawing() {
   const p = drawing.p;
   if (drawing.objErase && drawing.erased.length) p.objects = drawing.before.slice();
   drawing = null;
+  unlockRects();
   renderInk(p);
   clearLive(p);
 }
@@ -1071,6 +1095,7 @@ function onDown(e, p) {
   }
 
   try { e.target.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  lockRect(p);
 
   if (tool === 'select') { selectDown(e, p, x, y); return; }
   if (tool === 'laser') { laserDown(p, x, y); return; }
@@ -1128,7 +1153,7 @@ function eraseAt(p, x, y) {
     const o = p.objects[i];
     if (hitObj(o, x, y, tol)) { drawing.erased.push(o); p.objects.splice(i, 1); hit = true; }
   }
-  if (hit) renderInk(p);
+  if (hit) scheduleInk(p);
 }
 
 function onMove(e, p) {
@@ -1136,7 +1161,7 @@ function onMove(e, p) {
   if (selDrag) { selectMove(e, p); return; }
   if (!drawing) {
     if (S.tool === 'eraser' || (e.buttons & 32)) showEraserCursor(e, p);
-    else if (S.tool === 'compass') compassHover(e, p);
+    else { hideEraserCursor();     if (S.tool === 'compass') compassHover(e, p); }
     return;
   }
   if (drawing.p !== p) return;
@@ -1150,14 +1175,40 @@ function onMove(e, p) {
   if (drawing.compass) { compassMove(e, p); scheduleLive(); return; }
   const o = drawing.obj;
   if (o.type === 'stroke') {
-    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
-    for (const ev of (evs.length ? evs : [e])) addPoint(ev, p);
+    if (!drawing.raw) {
+      const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+      for (const ev of (evs.length ? evs : [e])) addPoint(ev, p);
+      drawLiveStroke();
+      inkTrail(e, p);
+    }
     if (drawing.hold && Math.hypot(e.clientX - drawing.hold.x, e.clientY - drawing.hold.y) > 6) armHold(e);
   } else {
     const [x, y] = clientToPage(e.clientX, e.clientY, p);
     constrainShape(o, x, y, e.shiftKey);
   }
   scheduleLive();
+}
+
+// ويندوز: الشاشة بترسم ذيل صغير للخط لحد مكان القلم بالظبط قبل الفريم الجاي (Delegated Ink)
+function inkTrail(e, p) {
+  const o = drawing && drawing.obj;
+  if (!navigator.ink || !o || o.type !== 'stroke' || o.tool === 'eraser' || o.tool === 'highlighter' || !e.isTrusted) return;
+  const d = dom.get(p.id);
+  if (!d.presenter) d.presenter = navigator.ink.requestPresenter({ presentationArea: d.live }).catch(() => null);
+  const dia = Math.max(1, strokeWidth(o) * pageScale(p));
+  const color = o.color;
+  d.presenter.then((pr) => { try { pr && pr.updateInkTrailStartPoint(e, { color, diameter: dia }); } catch { /* ignore */ } });
+}
+
+// أسرع من pointermove: النقطة بتترسم أول ما توصل من القلم من غير ما تستنى الفريم الجاي
+function onRawMove(e, p) {
+  if (!drawing || drawing.p !== p || !drawing.obj || drawing.obj.type !== 'stroke' || drawing.compass) return;
+  drawing.raw = true;
+  const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  for (const ev of (evs.length ? evs : [e])) addPoint(ev, p);
+  if (drawing.obj.tool === 'eraser') showEraserCursor(e, p);
+  drawLiveStroke();
+  inkTrail(e, p);
 }
 
 function constrainShape(o, x, y, shift) {
@@ -1176,11 +1227,13 @@ function constrainShape(o, x, y, shift) {
 }
 
 function onUp(e, p, cancelled) {
+  if (!selDrag) unlockRects();
   if (laser.down) { laser.down = false; return; }
   if (selDrag) { selectUp(e, p); return; }
   if (!drawing || drawing.p !== p) return;
   const dr = drawing;
   drawing = null;
+  unlockRects();
   if (dr.hold) clearTimeout(dr.hold.t);
   if (dr.compass) { compassUp(dr, p, cancelled); return; }
   if (dr.objErase) {
@@ -1412,33 +1465,49 @@ function scheduleLive() {
     if (!d.active) return;
     if (drawing.compass) { drawCompassGuide(ctxFor(d.live, d), drawing); if (obj) drawObj(liveCtx(d), obj); return; }
     if (obj.type === 'stroke') {
-      // بنرسم آخر حتة بس من الخط (مش الخط كله كل مرة)
-      const from = Math.max(0, (drawing.drawn || 0) - 3);
-      const part = { ...obj, pts: obj.pts.slice(from), _live: true };
-      if (obj.tool === 'eraser') {
-        drawObj(inkCtx(d), part);
-        const lc = ctxFor(d.live, d);
-        if (drawing.hover) drawEraserRing(lc, drawing.hover, p);
-      } else {
-        if (!drawing.drawn) {
-          ctxFor(d.live, d);
-          d.live.style.opacity = obj.tool === 'highlighter' ? '0.35' : '';
-        }
-        part._opaque = true;
-        drawObj(liveCtx(d), part);
-      }
-      drawing.drawn = obj.pts.length;
+      drawLiveStroke();
+      if (obj.tool === 'eraser' && drawing.hover) showEraserCursor(drawing.hover, p);
     } else {
       drawObj(ctxFor(d.live, d), obj);
     }
   });
 }
 
+// بنرسم آخر حتة بس من الخط (مش الخط كله كل مرة)
+function drawLiveStroke() {
+  if (!drawing || !drawing.obj || drawing.obj.type !== 'stroke') return;
+  const { p, obj } = drawing;
+  const d = dom.get(p.id);
+  if (!d || !d.active || (drawing.drawn && obj.pts.length <= drawing.drawn)) return;
+  const from = Math.max(0, (drawing.drawn || 0) - 3);
+  const part = { ...obj, pts: obj.pts.slice(from), _live: true };
+  if (obj.tool === 'eraser') {
+    drawObj(inkCtx(d), part);
+  } else {
+    if (!drawing.drawn) {
+      ctxFor(d.live, d);
+      d.live.style.opacity = obj.tool === 'highlighter' ? '0.35' : '';
+    }
+    part._opaque = true;
+    drawObj(liveCtx(d), part);
+  }
+  drawing.drawn = obj.pts.length;
+}
+
+// دايرة الممحاة عنصر فوق الصفحة (أخف من إعادة رسم الكانفاس مع كل حركة)
+const eraserRing = document.createElement('div');
+eraserRing.id = 'eraserRing';
+document.body.appendChild(eraserRing);
 function showEraserCursor(e, p) {
   const d = dom.get(p.id);
-  if (!d.active) return;
-  drawEraserRing(ctxFor(d.live, d), e, p);
+  if (!d || !d.active) return;
+  const rad = strokeWidth({ tool: 'eraser', size: S.size }) / 2 * pageScale(p);
+  eraserRing.classList.toggle('obj', S.eraserMode === 'object');
+  eraserRing.style.width = eraserRing.style.height = (rad * 2) + 'px';
+  eraserRing.style.transform = `translate(${e.clientX - rad}px, ${e.clientY - rad}px)`;
+  eraserRing.style.display = 'block';
 }
+function hideEraserCursor() { eraserRing.style.display = 'none'; }
 
 function drawEraserRing(ctx, e, p) {
   const [x, y] = clientToPage(e.clientX, e.clientY, p);
@@ -1624,7 +1693,41 @@ function selectDown(e, p, x, y) {
     selDrag = { mode: 'marquee', p, x0: x, y0: y, x1: x, y1: y, add };
     return;
   }
-  selDrag = { mode, p, handle, x0: x, y0: y, orig: S.sel.objs.map(cloneObj), b0: selBox(), moved: false };
+  selDrag = { mode, p, handle, x0: x, y0: y, orig: S.sel.objs.map(cloneObj), b0: selBox(), moved: false, k: pageScale(p) };
+  // العناصر المحددة بتتنقل لطبقة لوحدها وبتتحرك بالـ GPU لحد ما تسيب
+  const d = dom.get(p.id);
+  if (d && d.active) {
+    inkSkip = new Set(S.sel.objs);
+    renderInk(p);
+    renderSelection();
+    const lc = liveCtx(d);
+    for (const o of S.sel.objs) drawObj(lc, o);
+    renderSelectionOver(p);
+    d.live.style.transformOrigin = '0 0';
+  }
+}
+
+// صندوق التحديد فوق العناصر (من غير ما يمسح الطبقة)
+function renderSelectionOver(p) {
+  const d = dom.get(p.id);
+  const b = selBox();
+  if (!b) return;
+  const ctx = liveCtx(d), k = 1 / pageScale(p);
+  ctx.save();
+  ctx.setLineDash([6 * k, 4 * k]); ctx.strokeStyle = '#8c7af2'; ctx.lineWidth = 1.5 * k;
+  ctx.strokeRect(b.l, b.t, b.r - b.l, b.b - b.t);
+  ctx.restore();
+}
+
+function marqueePick(sd) {
+  const l = Math.min(sd.x0, sd.x1), r = Math.max(sd.x0, sd.x1), t = Math.min(sd.y0, sd.y1), b = Math.max(sd.y0, sd.y1);
+  return sd.p.objects.filter((o) => {
+    if (o.type === 'stroke' && o.tool === 'eraser') return false;
+    const bb = bbox(o);
+    if (!(bb.l < r && bb.r > l && bb.t < b && bb.b > t)) return false;
+    if (o.type === 'stroke') return o.pts.some((q) => q[0] >= l && q[0] <= r && q[1] >= t && q[1] <= b);
+    return true;
+  });
 }
 
 function selectMove(e, p) {
@@ -1633,14 +1736,26 @@ function selectMove(e, p) {
   const [x, y] = clientToPage(e.clientX, e.clientY, p);
   if (sd.mode === 'marquee') {
     sd.x1 = x; sd.y1 = y;
-    renderSelection({ p, x0: sd.x0, y0: sd.y0, x1: x, y1: y });
+    if (sd.raf) return;
+    sd.raf = requestAnimationFrame(() => {
+      sd.raf = 0;
+      if (selDrag !== sd) return;
+      renderSelection({ p, x0: sd.x0, y0: sd.y0, x1: sd.x1, y1: sd.y1 });
+      // العناصر اللي هتتحدد بتبان وإنت لسه بتسحب
+      const d = dom.get(p.id), ctx = liveCtx(d), k = 1 / pageScale(p);
+      ctx.save(); ctx.strokeStyle = '#8c7af2'; ctx.lineWidth = 1.2 * k; ctx.setLineDash([4 * k, 3 * k]);
+      for (const o of marqueePick(sd)) { const bb = bbox(o); ctx.strokeRect(bb.l, bb.t, bb.r - bb.l, bb.b - bb.t); }
+      ctx.restore();
+    });
     return;
   }
   sd.moved = true;
-  const objs = S.sel.objs;
   if (sd.mode === 'move') {
-    const dx = x - sd.x0, dy = y - sd.y0;
-    objs.forEach((o, i) => applyXform(o, sd.orig[i], (px, py) => [px + dx, py + dy]));
+    sd.dx = x - sd.x0; sd.dy = y - sd.y0;
+    sd.fx = (px, py) => [px + sd.dx, py + sd.dy];
+    sd.s = 1;
+    dom.get(p.id).live.style.transform = `translate(${sd.dx * sd.k}px, ${sd.dy * sd.k}px)`;
+    return;
   } else {
     const b0 = sd.b0, h = sd.handle;
     const [ax, ay] = handlePos(b0, OPP[h]);
@@ -1649,26 +1764,29 @@ function selectMove(e, p) {
     let sy = /[ns]/.test(h) ? (y - ay) / (hy - ay || 1) : 1;
     if (h.length === 2 && !e.shiftKey) { const s = (sx + sy) / 2; sx = sy = s; }
     sx = Math.max(0.05, sx); sy = Math.max(0.05, sy);
-    objs.forEach((o, i) => applyXform(o, sd.orig[i], (px, py) => [ax + (px - ax) * sx, ay + (py - ay) * sy], h.length === 2 ? (sx + sy) / 2 : sy));
+    sd.fx = (px, py) => [ax + (px - ax) * sx, ay + (py - ay) * sy];
+    sd.s = h.length === 2 ? (sx + sy) / 2 : sy;
+    dom.get(p.id).live.style.transform = `translate(${ax * (1 - sx) * sd.k}px, ${ay * (1 - sy) * sd.k}px) scale(${sx}, ${sy})`;
   }
-  renderInk(p);
-  renderSelection();
 }
 
 function selectUp(e, p) {
   const sd = selDrag;
   selDrag = null;
+  unlockRects();
+  if (sd.raf) cancelAnimationFrame(sd.raf);
   if (sd.mode === 'marquee') {
     const l = Math.min(sd.x0, sd.x1), r = Math.max(sd.x0, sd.x1), t = Math.min(sd.y0, sd.y1), b = Math.max(sd.y0, sd.y1);
     if (r - l < 3 && b - t < 3) { if (!sd.add.length) clearSelection(); else setSelection(sd.p, sd.add); return; }
-    const picked = sd.p.objects.filter((o) => {
-      if (o.type === 'stroke') return o.tool !== 'eraser' && o.pts.some((q) => q[0] >= l && q[0] <= r && q[1] >= t && q[1] <= b);
-      const bb = bbox(o);
-      return bb.l < r && bb.r > l && bb.t < b && bb.b > t;
-    });
-    setSelection(sd.p, [...new Set([...sd.add, ...picked])]);
+    setSelection(sd.p, [...new Set([...sd.add, ...marqueePick(sd)])]);
     return;
   }
+  // نطبّق الحركة على العناصر مرة واحدة بس
+  const d = dom.get(sd.p.id);
+  if (d) d.live.style.transform = '';
+  inkSkip = null;
+  if (sd.moved && sd.fx) S.sel.objs.forEach((o, i) => applyXform(o, sd.orig[i], sd.fx, sd.s));
+  renderInk(sd.p);
   if (sd.moved) {
     pushUndo({ t: 'xform', pid: sd.p.id, items: S.sel.objs.map((o, i) => ({ obj: o, before: sd.orig[i], after: cloneObj(o) })) });
   }
