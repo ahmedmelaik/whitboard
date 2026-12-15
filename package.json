@@ -1,0 +1,59 @@
+{
+  "name": "whiteboard",
+  "productName": "Whiteboard",
+  "version": "1.0.0",
+  "description": "سبورة بيضاء للويندوز: قلم، ريشة، أشكال هندسية، مسطرة، أنواع ورق، وحفظ PDF أو صور",
+  "main": "main.js",
+  "author": "ahmedmelaik",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis portable --x64"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
+    "pe-library": "^2.0.3",
+    "resedit": "^2.0.3"
+  },
+  "build": {
+    "appId": "com.ahmedmelaik.whiteboard",
+    "productName": "Whiteboard",
+    "copyright": "ahmedmelaik",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "build/icon.png"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "السبورة البيضاء",
+      "artifactName": "Whiteboard-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Whiteboard-Portable-${version}.${ext}"
+    },
+    "fileAssociations": [
+      {
+        "ext": "board",
+        "name": "Whiteboard file",
+        "description": "ملف سبورة"
+      }
+    ],
+    "afterPack": "build/afterPack.js"
+  }
+}

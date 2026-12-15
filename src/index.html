@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>السبورة البيضاء</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- الشريط العلوي -->
+<header id="topbar">
+  <div class="group">
+    <button class="btn" data-action="new" title="سبورة جديدة (Ctrl+N)"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 12v6M9 15h6"/></svg><span>جديد</span></button>
+    <button class="btn" data-action="open" title="فتح سبورة محفوظة (Ctrl+O)"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>فتح</span></button>
+    <button class="btn" data-action="save-project" title="حفظ السبورة لتعديلها لاحقاً (Ctrl+S)"><svg viewBox="0 0 24 24"><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/></svg><span>حفظ</span></button>
+    <button class="btn primary" data-action="export" title="تصدير PDF أو صور (Ctrl+E)"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span>تصدير PDF / صور</span></button>
+  </div>
+
+  <input id="docName" class="doc-name" value="سبورة جديدة" title="اسم السبورة" spellcheck="false">
+
+  <div class="group">
+    <button class="btn icon" data-action="undo" title="تراجع (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+    <button class="btn icon" data-action="redo" title="إعادة (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
+    <span class="sep"></span>
+    <button class="btn icon" data-action="zoom-out" title="تصغير"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M8 11h6"/></svg></button>
+    <button class="btn zoom-label" data-action="zoom-fit" id="zoomLabel" title="ملاءمة العرض">100%</button>
+    <button class="btn icon" data-action="zoom-in" title="تكبير"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M8 11h6M11 8v6"/></svg></button>
+  </div>
+</header>
+
+<div id="main">
+  <!-- شريط الأدوات الجانبي -->
+  <aside id="toolbar">
+    <div class="section-title">الأدوات</div>
+    <div class="tools">
+      <button class="tool active" data-tool="pen" title="قلم (P)"><svg viewBox="0 0 24 24"><path d="M4 20l4-1L19 8a2.1 2.1 0 0 0-3-3L5 16z"/><path d="m14 7 3 3"/></svg><span>قلم</span></button>
+      <button class="tool" data-tool="brush" title="ريشة خط (B)"><svg viewBox="0 0 24 24"><path d="M20 4 9 15"/><path d="M9 15c-3 0-5 2-5 5 3 0 5-2 5-5z"/><path d="m13 11 2 2"/></svg><span>ريشة</span></button>
+      <button class="tool" data-tool="highlighter" title="قلم تحديد فسفوري (H)"><svg viewBox="0 0 24 24"><path d="m9 15-4 4h5l2-2"/><path d="M9 15 18 6l3 3-9 9z"/><path d="M4 22h16" class="hl"/></svg><span>فسفوري</span></button>
+      <button class="tool" data-tool="eraser" title="ممحاة (E)"><svg viewBox="0 0 24 24"><path d="m7 21-4-4 10-10 7 7-7 7z"/><path d="M8 11l6 6M7 21h13"/></svg><span>ممحاة</span></button>
+      <button class="tool" data-tool="shape" id="shapeToolBtn" title="أشكال هندسية (S)"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="9" height="9"/><circle cx="16" cy="8" r="5"/></svg><span>أشكال</span></button>
+      <button class="tool" data-tool="text" title="كتابة نص (T)"><svg viewBox="0 0 24 24"><path d="M5 5h14M12 5v15M9 20h6"/></svg><span>نص</span></button>
+      <button class="tool toggle" id="rulerBtn" title="المسطرة (R)"><svg viewBox="0 0 24 24"><rect x="2" y="8" width="20" height="8" rx="1"/><path d="M6 8v3M10 8v4M14 8v3M18 8v4"/></svg><span>مسطرة</span></button>
+      <button class="tool toggle" id="protractorBtn" title="المنقلة"><svg viewBox="0 0 24 24"><path d="M3 18a9 9 0 0 1 18 0z"/><path d="M12 18 7 11M12 18V9M12 18l5-7"/></svg><span>منقلة</span></button>
+    </div>
+
+    <div id="shapePanel" class="sub hidden">
+      <div class="section-title">الشكل</div>
+      <div class="shapes">
+        <button class="shape active" data-shape="line" title="خط مستقيم"><svg viewBox="0 0 24 24"><path d="M4 20 20 4"/></svg></button>
+        <button class="shape" data-shape="arrow" title="سهم"><svg viewBox="0 0 24 24"><path d="M4 20 20 4M11 4h9v9"/></svg></button>
+        <button class="shape" data-shape="darrow" title="سهم مزدوج"><svg viewBox="0 0 24 24"><path d="M4 20 20 4M12 4h8v8M12 20H4v-8"/></svg></button>
+        <button class="shape" data-shape="rect" title="مستطيل"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12"/></svg></button>
+        <button class="shape" data-shape="square" title="مربع"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14"/></svg></button>
+        <button class="shape" data-shape="ellipse" title="شكل بيضاوي"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="6"/></svg></button>
+        <button class="shape" data-shape="circle" title="دائرة"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg></button>
+        <button class="shape" data-shape="triangle" title="مثلث"><svg viewBox="0 0 24 24"><path d="M12 4 21 20H3z"/></svg></button>
+        <button class="shape" data-shape="rtriangle" title="مثلث قائم"><svg viewBox="0 0 24 24"><path d="M4 4v16h16z"/></svg></button>
+        <button class="shape" data-shape="diamond" title="معين"><svg viewBox="0 0 24 24"><path d="M12 3l8 9-8 9-8-9z"/></svg></button>
+        <button class="shape" data-shape="pentagon" title="خماسي"><svg viewBox="0 0 24 24"><path d="M12 3l9 7-3.5 10h-11L3 10z"/></svg></button>
+        <button class="shape" data-shape="hexagon" title="سداسي"><svg viewBox="0 0 24 24"><path d="M7 4h10l5 8-5 8H7l-5-8z"/></svg></button>
+        <button class="shape" data-shape="parallelogram" title="متوازي أضلاع"><svg viewBox="0 0 24 24"><path d="M8 6h13l-5 12H3z"/></svg></button>
+        <button class="shape" data-shape="trapezoid" title="شبه منحرف"><svg viewBox="0 0 24 24"><path d="M7 6h10l4 12H3z"/></svg></button>
+        <button class="shape" data-shape="star" title="نجمة"><svg viewBox="0 0 24 24"><path d="m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z"/></svg></button>
+        <button class="shape" data-shape="axes" title="محاور إحداثية"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-2 3M12 3l2 3M21 12l-3-2M21 12l-3 2"/></svg></button>
+      </div>
+      <label class="check"><input type="checkbox" id="fillChk"> تعبئة بالون</label>
+      <label class="check"><input type="checkbox" id="dashChk"> خط متقطع</label>
+      <div class="hint">اضغط Shift أثناء الرسم لشكل منتظم</div>
+    </div>
+
+    <div class="section-title">السُّمك <span id="sizeVal">4</span></div>
+    <div class="size-row">
+      <input type="range" id="sizeRange" min="1" max="60" value="4">
+      <div class="size-preview"><span id="sizeDot"></span></div>
+    </div>
+    <div class="quick-sizes">
+      <button data-size="2">رفيع</button><button data-size="4">عادي</button><button data-size="10">سميك</button><button data-size="24">عريض</button>
+    </div>
+
+    <div class="section-title">الألوان</div>
+    <div class="colors" id="colors"></div>
+    <label class="custom-color" title="اختيار لون آخر"><input type="color" id="customColor" value="#1a1a1a"><span>لون آخر</span></label>
+  </aside>
+
+  <!-- مساحة الصفحات -->
+  <section id="viewport">
+    <div id="pagesHost"></div>
+    <div id="overlayHost">
+      <div id="ruler" class="hidden">
+        <canvas id="rulerCanvas"></canvas>
+        <div class="ruler-angle" id="rulerAngle">0°</div>
+        <div class="ruler-rotate" id="rulerRotate" title="اسحب للتدوير"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></div>
+        <div class="ruler-close" data-close="ruler" title="إخفاء المسطرة">×</div>
+      </div>
+      <div id="protractor" class="hidden">
+        <canvas id="protractorCanvas"></canvas>
+        <div class="ruler-rotate prot-rotate" id="protRotate" title="اسحب للتدوير"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></div>
+        <div class="ruler-close" data-close="protractor" title="إخفاء المنقلة">×</div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- الشريط السفلي -->
+<footer id="bottombar">
+  <div class="group">
+    <span class="lbl">الورق:</span>
+    <select id="paperSel" title="نوع الورق">
+      <option value="plain">أبيض سادة</option>
+      <option value="lined">مسطّر</option>
+      <option value="grid">مربعات</option>
+      <option value="dots">نقاط</option>
+      <option value="graph">ورق رسم بياني</option>
+      <option value="green">سبورة خضراء</option>
+      <option value="black">سبورة سوداء</option>
+    </select>
+    <span class="lbl" style="margin-inline-start:8px">الاتجاه:</span>
+    <select id="sizeSel" title="اتجاه الصفحة">
+      <option value="portrait">A4 طولي</option>
+      <option value="landscape">A4 عرضي</option>
+    </select>
+    <label class="check small"><input type="checkbox" id="paperAllChk" checked> طبّق على كل الصفحات</label>
+  </div>
+
+  <div class="group pager">
+    <button class="btn icon" data-action="prev-page" id="prevBtn" title="الصفحة السابقة"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+    <span id="pageInfo">1 / 1</span>
+    <button class="btn icon" data-action="next-page" id="nextBtn" title="الصفحة التالية"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+    <input id="pageName" class="page-name" placeholder="اسم الصفحة" title="اسم الصفحة الحالية" spellcheck="false">
+    <button class="btn" data-action="add-page" title="إضافة صفحة بعد الحالية"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>صفحة</span></button>
+    <button class="btn icon" data-action="dup-page" title="تكرار الصفحة"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>
+    <button class="btn icon" data-action="clear-page" title="مسح محتوى الصفحة"><svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg></button>
+    <button class="btn icon danger" data-action="del-page" title="حذف الصفحة"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </div>
+
+  <div class="group">
+    <span class="lbl">عرض الصفحات:</span>
+    <div class="seg" id="modeSeg">
+      <button data-mode="continuous" class="active" title="الصفحات متصلة تحت بعض">متصلة</button>
+      <button data-mode="flip" title="صفحة واحدة مع التقليب">تقليب</button>
+    </div>
+  </div>
+</footer>
+
+<!-- نافذة التصدير -->
+<div id="exportModal" class="modal hidden">
+  <div class="dialog">
+    <h2>تصدير السبورة</h2>
+    <label class="field">اسم الملف
+      <input id="exportName" spellcheck="false">
+    </label>
+    <div class="field">الصيغة
+      <div class="seg wide" id="formatSeg">
+        <button data-fmt="pdf" class="active">PDF</button>
+        <button data-fmt="png">صورة PNG</button>
+        <button data-fmt="jpg">صورة JPG</button>
+      </div>
+    </div>
+    <div class="field">الصفحات
+      <div class="seg wide" id="rangeSeg">
+        <button data-range="all" class="active">كل الصفحات</button>
+        <button data-range="current">الصفحة الحالية</button>
+        <button data-range="custom">صفحات محددة</button>
+      </div>
+      <input id="customRange" class="hidden" placeholder="مثال: 1-3, 5">
+    </div>
+    <label class="check"><input type="checkbox" id="exportBg" checked> تضمين خلفية الورق (السطور / المربعات)</label>
+    <p class="note" id="exportNote">سيتم حفظ ملف PDF واحد يحتوي على كل الصفحات.</p>
+    <div class="actions">
+      <button class="btn" data-action="close-export">إلغاء</button>
+      <button class="btn primary" data-action="do-export">حفظ</button>
+    </div>
+  </div>
+</div>
+
+<!-- نافذة تأكيد -->
+<div id="confirmModal" class="modal hidden">
+  <div class="dialog small">
+    <p id="confirmText"></p>
+    <div class="actions">
+      <button class="btn" id="confirmNo">إلغاء</button>
+      <button class="btn danger-fill" id="confirmYes">نعم</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="hidden"></div>
+<textarea id="textEditor" class="hidden" dir="auto"></textarea>
+
+<script src="lib/jspdf.umd.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
