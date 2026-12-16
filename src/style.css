@@ -415,11 +415,6 @@ body.recording #viewport { box-shadow: 0 0 0 2px rgba(255, 77, 109, .6); }
 #notesBtn.has { color: var(--accent); }
 #notesBtn.has::after { content: ''; position: absolute; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); transform: translate(9px, -9px); }
 
-#replayBar { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 16; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 16px; }
-#replayBar.hidden { display: none; }
-#replaySeek { width: 260px; accent-color: var(--accent); }
-#replayBar .seg button { padding: 4px 10px; }
-body.replaying #viewport { box-shadow: 0 0 0 2px var(--accent); }
 
 .lib-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 6px 0 4px; }
 .lib-item { border: 1px solid var(--edge); background: var(--field); border-radius: 14px; padding: 8px; display: flex; flex-direction: column; gap: 6px; color: var(--text); font-weight: 700; font-size: 13px; }
