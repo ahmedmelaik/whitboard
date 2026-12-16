@@ -1456,6 +1456,18 @@ function drawLiveStroke() {
   const part = { ...obj, pts: obj.pts.slice(from), _live: true };
   if (obj.tool === 'eraser') {
     drawObj(inkCtx(d), part);
+  } else if (obj.pr && obj.tool === 'pen') {
+    // القلم بالضغط: خطوط بسيطة بسُمك مختلف (أخف على كارت الشاشة من شكل كامل كل فريم)
+    if (!drawing.drawn) ctxFor(d.live, d);
+    const ctx = liveCtx(d), pts = obj.pts, w = strokeWidth(obj), sens = obj.ps == null ? 0.65 : obj.ps;
+    ctx.strokeStyle = ctx.fillStyle = obj.color;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    if (pts.length === 1) { ctx.beginPath(); ctx.arc(pts[0][0], pts[0][1], pressureWidth(w, pts[0][2], sens) / 2, 0, Math.PI * 2); ctx.fill(); }
+    for (let i = Math.max(1, drawing.drawn || 0); i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      ctx.lineWidth = pressureWidth(w, (a[2] + b[2]) / 2, sens);
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    }
   } else {
     if (!drawing.drawn) {
       ctxFor(d.live, d);
