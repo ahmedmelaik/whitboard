@@ -1309,6 +1309,11 @@ function onUp(e, p, cancelled) {
     showEraserCursor(e, p);
     return;
   }
+  // تظبيط الشكل شغال: بنجرّبه كمان لما ترفع القلم (مش بس لما تثبّته)
+  if (!cancelled && S.autoShape && dr.obj.type === 'stroke' && dr.obj.tool !== 'eraser' && !dr.snap && recognizeShape(dr.obj.pts, false, true)) {
+    drawing = dr; snapHeld(dr); unlockRects();
+    return;
+  }
   const o = dr.obj;
   let keep = !cancelled;
   if (o.type === 'shape') keep = keep && Math.hypot(o.x2 - o.x1, o.y2 - o.y1) > 2;
@@ -1353,19 +1358,42 @@ function snapHeld(dr) {
 }
 
 // بيرجّع شكل مظبوط لو الخط شبه خط مستقيم / دايرة / بيضاوي / مستطيل / مثلث / مضلع
-function recognizeShape(raw) {
+// بيدوّر على أقرب نقطتين بين أول الخط وآخره ويرجّع اللفة اللي بينهم بس
+function closeLoop(pts, tol) {
+  const n = pts.length, cum = [0];
+  for (let i = 1; i < n; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const L = cum[n - 1];
+  let best = null;
+  for (let i = 0; i < n && cum[i] < L * 0.25; i++) {
+    for (let j = n - 1; j > i && cum[j] > L * 0.6; j--) {
+      if (cum[j] - cum[i] < L * 0.6) break;
+      const d = Math.hypot(pts[j][0] - pts[i][0], pts[j][1] - pts[i][1]);
+      if (d < tol && (!best || d < best.d)) best = { d, i, j };
+    }
+  }
+  if (!best || (best.i === 0 && best.j === n - 1)) return null;
+  return pts.slice(best.i, best.j + 1);
+}
+
+function recognizeShape(raw, trimmed, onLift) {
   // نشيل آخر النقاط اللي اترسمت والقلم ثابت
   const pts = raw.map((q) => [q[0], q[1]]);
   if (pts.length < 6) return null;
   let L = 0;
   for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-  if (L < 30) return null;
+  if (L < (onLift ? 90 : 30)) return null;
   let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
   for (const [x, y] of pts) { l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); }
   const w = r - l, h = b - t, diag = Math.hypot(w, h);
   const A = pts[0], Z = pts[pts.length - 1];
   const gap = Math.hypot(Z[0] - A[0], Z[1] - A[1]);
   const R = (v) => Math.round(v * 10) / 10;
+
+  // شكل مقفول بإيد: البداية والنهاية غالباً بيعدّوا بعض أو فيهم ديل صغير، فبنقص الزيادة
+  if (!trimmed && gap / L < 0.92 && pts.length > 12) {
+    const cut = closeLoop(pts, Math.max(30, 0.25 * diag));
+    if (cut) return recognizeShape(cut.map((q) => [q[0], q[1], 0.5]), true, onLift);
+  }
 
   // خط مستقيم
   if (gap / L > 0.92) {
@@ -1389,7 +1417,7 @@ function recognizeShape(raw) {
   let err = 0;
   for (const [x, y] of pts) err += Math.abs(Math.hypot((x - cx) / rx, (y - cy) / ry) - 1);
   err /= pts.length;
-  if (err < 0.09 && corners.length > 4 || err < 0.06) {
+  if (err < 0.12 && (corners.length > 4 || corners.length < 3) || err < 0.07) {
     if (Math.abs(w - h) / Math.max(w, h) < 0.18) {
       const rad = (w + h) / 4;
       return { type: 'shape', shape: 'circle', geo: { x1: R(cx), y1: R(cy), x2: R(cx + rad), y2: R(cy) } };
