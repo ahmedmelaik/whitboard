@@ -866,6 +866,18 @@ function commitToInk(p, o) {
   const d = dom.get(p.id);
   if (!d || !d.active) return;
   if (o.type !== 'stroke' || o.tool === 'brush' || !drawnLive) { addToInk(p, o); return; }
+  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+  // قلم الضغط: بنرسم نفس الخطوط البسيطة على الصفحة مباشرةً. ما بننسخش من طبقة الكتابة لأن عليها الجزء المتوقّع،
+  // ولأن النسخ منها بياخد آخر فريم اتعرض بس، فآخر الخط ممكن يضيع
+  if (o.pr && o.tool === 'pen') {
+    const ctx = inkCtx(d), f = o.pts[0];
+    ctx.save();
+    pressureDot(ctx, o, f);
+    pressureSegs(ctx, o, o.pts);
+    ctx.restore();
+    idle(() => strokeGeom(o));
+    return;
+  }
   const b = bbox(o), res = d.res, oy = d.oy || 0;
   const x = clamp(Math.floor(b.l * res) - 2, 0, d.live.width), y = clamp(Math.floor((b.t - oy) * res) - 2, 0, d.live.height);
   const x2 = clamp(Math.ceil(b.r * res) + 2, 0, d.live.width), y2 = clamp(Math.ceil((b.b - oy) * res) + 2, 0, d.live.height);
@@ -877,7 +889,6 @@ function commitToInk(p, o) {
   ctx.drawImage(d.live, x, y, x2 - x, y2 - y, x, y, x2 - x, y2 - y);
   ctx.restore();
   // نجهّز شكل الخط النهائي بعدين لما الجهاز يفضى (عشان إعادة الرسم بعد كده)
-  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
   idle(() => strokeGeom(o));
 }
 let drawnLive = false;
@@ -1141,6 +1152,7 @@ function cancelDrawing() {
 
 function onDown(e, p) {
   drawnLive = false;
+  penAhead.pts = []; penAhead.box = null; penAhead.hist = [];
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   if (S.penOnly && e.pointerType === 'touch') return;
   if (textEdit) { commitText(); return; }
@@ -1236,6 +1248,7 @@ function onMove(e, p) {
   }
   if (drawing.p !== p) return;
   drawing.hover = e;
+  notePrediction(e);
   if (drawing.objErase) {
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const ev of (evs.length ? evs : [e])) { const [x, y] = clientToPage(ev.clientX, ev.clientY, p); eraseAt(p, x, y); }
@@ -1524,6 +1537,7 @@ function drawLiveStroke() {
   const { p, obj } = drawing;
   const d = dom.get(p.id);
   if (!d || !d.active || (drawing.drawn && obj.pts.length <= drawing.drawn)) return;
+  wipeAhead();
   const from = Math.max(0, (drawing.drawn || 0) - 3);
   const part = { ...obj, pts: obj.pts.slice(from), _live: true };
   if (obj.tool === 'eraser') {
@@ -1550,6 +1564,91 @@ function drawLiveStroke() {
   }
   drawing.drawn = obj.pts.length;
   drawnLive = true;
+  drawAhead();
+}
+
+/* ---------------- توقّع حركة القلم ----------------
+   الشاشة بتتأخر حوالي فريم عن سن القلم، فبنرسم حتة صغيرة متوقّعة قدام آخر نقطة حقيقية.
+   الحتة دي مؤقتة: بتتمسح مع كل رسمة جديدة وعمرها ما بتتحفظ في الخط. */
+const AHEAD_MS = 16;      // المدة اللي بنتوقّعها قدام
+const AHEAD_WIN = 12;     // بنقيس السرعة والتسارع على آخر كام مللي ثانية
+const AHEAD_MAX_PX = 60;  // أقصى طول للحتة المتوقّعة على الشاشة
+const penAhead = { pts: [], box: null, hist: [] };
+
+// سرعة القلم (بكسل/مللي ثانية) في فترة من آخر الحركة
+function penVelocity(h, from, to) {
+  let n = 0, mt = 0, mx = 0, my = 0;
+  for (const q of h) if (q[0] >= from && q[0] <= to) { n++; mt += q[0]; mx += q[1]; my += q[2]; }
+  if (n < 2) return null;
+  mt /= n; mx /= n; my /= n;
+  let den = 0, vx = 0, vy = 0;
+  for (const q of h) if (q[0] >= from && q[0] <= to) { const dt = q[0] - mt; den += dt * dt; vx += dt * (q[1] - mx); vy += dt * (q[2] - my); }
+  return den < 2 ? null : [vx / den, vy / den];
+}
+
+function notePrediction(e) {
+  penAhead.pts = [];
+  if (!drawing.isPen || drawing.snap || !drawing.obj || !drawing.obj.pr || drawing.obj.tool !== 'pen') return;
+  const h = penAhead.hist, evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  for (const q of (evs.length ? evs : [e])) if (!h.length || q.timeStamp > h[h.length - 1][0]) h.push([q.timeStamp, q.clientX, q.clientY]);
+  const now = h[h.length - 1];
+  while (h.length && h[0][0] < now[0] - AHEAD_WIN * 2) h.shift();
+  const v = penVelocity(h, now[0] - AHEAD_WIN, now[0]);
+  if (!v) return;
+  const u = penVelocity(h, now[0] - AHEAD_WIN * 2, now[0] - AHEAD_WIN);
+  const ax = u ? (v[0] - u[0]) / AHEAD_WIN * 0.5 : 0, ay = u ? (v[1] - u[1]) / AHEAD_WIN * 0.5 : 0;
+  const vx = v[0] + ax * AHEAD_WIN / 2, vy = v[1] + ay * AHEAD_WIN / 2;
+  const at = (t) => [(vx * t + ax * t * t / 2) * 0.9, (vy * t + ay * t * t / 2) * 0.9];
+  const end = at(AHEAD_MS), k = Math.min(1, AHEAD_MAX_PX / (Math.hypot(end[0], end[1]) || 1));
+  for (const t of [AHEAD_MS / 3, AHEAD_MS * 2 / 3, AHEAD_MS]) { const q = at(t); penAhead.pts.push([now[1] + q[0] * k, now[2] + q[1] * k]); }
+}
+
+function pressureDot(ctx, o, f) {
+  ctx.fillStyle = o.color;
+  ctx.beginPath(); ctx.arc(f[0], f[1], pressureWidth(strokeWidth(o), f[2], o.ps == null ? 0.65 : o.ps) / 2, 0, Math.PI * 2); ctx.fill();
+}
+
+function pressureSegs(ctx, o, pts, box) {
+  const w = strokeWidth(o), sens = o.ps == null ? 0.65 : o.ps, m = w * 2;
+  ctx.strokeStyle = o.color;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    if (box && (Math.max(a[0], b[0]) + m < box.l || Math.min(a[0], b[0]) - m > box.r || Math.max(a[1], b[1]) + m < box.t || Math.min(a[1], b[1]) - m > box.b)) continue;
+    ctx.lineWidth = pressureWidth(w, (a[2] + b[2]) / 2, sens);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+}
+
+function drawAhead() {
+  const { p, obj } = drawing;
+  if (!penAhead.pts.length || !obj.pts.length) return;
+  const d = dom.get(p.id), last = obj.pts[obj.pts.length - 1];
+  const tail = [last, ...penAhead.pts.map(([cx, cy]) => [...clientToPage(cx, cy, p), last[2]])];
+  pressureSegs(liveCtx(d), obj, tail);
+  // حدود المسح على بكسلات كاملة عشان ما يسيبش أثر
+  const m = strokeWidth(obj) * 2 + 2, res = d.res, oy = d.oy || 0;
+  const xs = tail.map((q) => q[0]), ys = tail.map((q) => q[1]);
+  penAhead.box = {
+    l: Math.floor((Math.min(...xs) - m) * res) / res, r: Math.ceil((Math.max(...xs) + m) * res) / res,
+    t: Math.floor((Math.min(...ys) - m - oy) * res) / res + oy, b: Math.ceil((Math.max(...ys) + m - oy) * res) / res + oy,
+  };
+}
+
+function wipeAhead() {
+  const b = penAhead.box;
+  penAhead.box = null;
+  if (!b || !drawing || !drawing.obj) return;
+  const d = dom.get(drawing.p.id);
+  if (!d || !d.active) return;
+  const ctx = liveCtx(d), o = drawing.obj;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(b.l, b.t, b.r - b.l, b.b - b.t); ctx.clip();
+  ctx.clearRect(b.l, b.t, b.r - b.l, b.b - b.t);
+  const pts = o.pts.slice(0, drawing.drawn || 0);
+  if (pts.length) pressureDot(ctx, o, pts[0]);
+  pressureSegs(ctx, o, pts, b);
+  ctx.restore();
 }
 
 // دايرة الممحاة عنصر فوق الصفحة (أخف من إعادة رسم الكانفاس مع كل حركة)
