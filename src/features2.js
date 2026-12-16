@@ -1,4 +1,4 @@
-// BAM Board 1.4 — شاشة الطلبة، قوالب المواد، ستيكرز، كونيا، روابط، تصحيح، ملاحظات، تحويل الخط
+// BAM Board 1.4 — شاشة الطلبة، إعادة الشرح، قوالب المواد، ستيكرز، كونيا، روابط، تصحيح، ملاحظات، تحويل الخط
 // بيتحمّل بعد app.js و features.js وبيستخدم نفس المتغيرات.
 
 /* =========================================================
@@ -67,9 +67,87 @@ $('#notesText').addEventListener('input', (e) => {
 });
 $('#notesText').addEventListener('keydown', (e) => e.stopPropagation());
 
-// renderInk: بنضيف علامة الرابط
+/* =========================================================
+   إعادة الشرح خطوة بخطوة
+   ========================================================= */
+
+const replay = { p: null, objs: [], units: [], total: 0, t: 0, speed: 2, playing: false, raf: 0, last: 0 };
+const unitsOf = (o) => (o.type === 'stroke' ? Math.max(4, o.pts.length) : 25);
+
+function startReplay() {
+  const p = curPage();
+  if (!p.objects.length) { toast('الصفحة فاضية'); return; }
+  if (S.sel) clearSelection();
+  replay.p = p;
+  replay.objs = p.objects.slice();
+  replay.units = replay.objs.map(unitsOf);
+  replay.total = replay.units.reduce((a, b) => a + b, 0) + 20;
+  replay.t = 0;
+  $('#replayBar').classList.remove('hidden');
+  document.body.classList.add('replaying');
+  playReplay();
+}
+function playReplay() {
+  if (replay.t >= replay.total) replay.t = 0;
+  replay.playing = true;
+  replay.last = performance.now();
+  cancelAnimationFrame(replay.raf);
+  replay.raf = requestAnimationFrame(stepReplay);
+  $('#replayToggle').innerHTML = '<svg viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg>';
+}
+function pauseReplay() {
+  replay.playing = false;
+  cancelAnimationFrame(replay.raf);
+  $('#replayToggle').innerHTML = '<svg viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></svg>';
+}
+function stepReplay(now) {
+  if (!replay.playing) return;
+  replay.t += (now - replay.last) / 1000 * 140 * replay.speed;
+  replay.last = now;
+  if (replay.t >= replay.total) { replay.t = replay.total; renderInk(replay.p); updateSeek(); pauseReplay(); return; }
+  renderInk(replay.p);
+  updateSeek();
+  replay.raf = requestAnimationFrame(stepReplay);
+}
+function updateSeek() { $('#replaySeek').value = Math.round(replay.t / replay.total * 1000); }
+function stopReplay() {
+  if (!replay.p) return;
+  pauseReplay();
+  const p = replay.p;
+  replay.p = null;
+  $('#replayBar').classList.add('hidden');
+  document.body.classList.remove('replaying');
+  renderInk(p);
+}
+$('#replaySeek').addEventListener('input', (e) => {
+  replay.t = e.target.value / 1000 * replay.total;
+  if (replay.p) renderInk(replay.p);
+});
+$$('#replaySpeed button').forEach((b) => (b.onclick = () => {
+  replay.speed = +b.dataset.sp;
+  $$('#replaySpeed button').forEach((x) => x.classList.toggle('active', x === b));
+}));
+// أثناء الإعادة ما ينفعش نرسم
+window.addEventListener('pointerdown', (e) => {
+  if (replay.p && e.target.closest && e.target.closest('#pagesHost')) { e.stopPropagation(); e.preventDefault(); }
+}, true);
+
+// renderInk: وقت الإعادة بنرسم جزء بس، وفي العادي بنضيف علامة الرابط
 const _renderInk = renderInk;
 window.renderInk = function (p, extra) {
+  if (replay.p === p) {
+    const d = dom.get(p.id);
+    if (!d || !d.active) return;
+    const ctx = ctxFor(d.ink, d);
+    let t = replay.t;
+    for (let i = 0; i < replay.objs.length && t > 0; i++) {
+      const o = replay.objs[i], u = replay.units[i];
+      if (t >= u) drawObj(ctx, o);
+      else if (o.type === 'stroke') drawObj(ctx, { ...o, pts: o.pts.slice(0, Math.max(1, Math.floor(o.pts.length * t / u))) });
+      t -= u;
+    }
+    return;
+  }
   _renderInk(p, extra);
   if (p.objects.some((o) => o.link)) drawLinkBadges(p);
 };
@@ -153,7 +231,7 @@ function followLink(link) {
 }
 // الضغط على عنصر عليه رابط
 window.addEventListener('pointerdown', (e) => {
-  if (!e.target.closest || !e.target.closest('#pagesHost')) return;
+  if (replay.p || !e.target.closest || !e.target.closest('#pagesHost')) return;
   const follow = e.ctrlKey || S.tool === 'laser' || S.tool === 'hand' || document.body.classList.contains('present');
   if (!follow) return;
   for (const p of S.pages) {
@@ -496,6 +574,9 @@ function openSettings() {
 Object.assign(actions, {
   'audience': toggleAudience,
   'notes': () => toggleNotes(),
+  'replay': () => (replay.p ? stopReplay() : startReplay()),
+  'replay-toggle': () => (replay.playing ? pauseReplay() : playReplay()),
+  'replay-stop': stopReplay,
   'library': openLibrary,
   'close-library': () => $('#libraryModal').classList.add('hidden'),
   'stickers': openStickers,
@@ -519,15 +600,16 @@ for (const id of MODALS2) {
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   for (const id of MODALS2) if (!$(id).classList.contains('hidden')) { $(id).classList.add('hidden'); e.stopImmediatePropagation(); return; }
+  if (replay.p) { stopReplay(); e.stopImmediatePropagation(); }
 }, true);
 ['#linkPage', '#linkUrl'].forEach((id) => $(id).addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') doLink(); }));
 
 // تحديثات مع تغيير الصفحة والتحديد
 const _updatePageUI = updatePageUI;
-window.updatePageUI = function () { _updatePageUI(); refreshNotes(); };
+window.updatePageUI = function () { _updatePageUI(); refreshNotes(); if (replay.p && replay.p !== curPage()) stopReplay(); };
 const _updateSelUI = updateSelUI;
 window.updateSelUI = function () { _updateSelUI(); updateHwrUI(); };
 
 window.addEventListener('load', () => { updateHwrUI(); refreshNotes(); });
 
-window.__wb && Object.assign(window.__wb, { insertTemplate, insertSticker, insertGrade, toggleSetSquare, setSquareSnapStart, sqSt, convertHandwriting, hwr, toggleAudience, aud, followLink });
+window.__wb && Object.assign(window.__wb, { startReplay, stopReplay, replay, insertTemplate, insertSticker, insertGrade, toggleSetSquare, setSquareSnapStart, sqSt, convertHandwriting, hwr, toggleAudience, aud, followLink });
