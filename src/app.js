@@ -657,6 +657,17 @@ function resFactor() {
   return Math.min(S.zoom * (window.devicePixelRatio || 1), 2.5);
 }
 
+let lowLatency = true;
+// بيبني الصفحات من الأول (لازم عشان نغيّر نوع كانفاس الكتابة)
+function rebuildPages(fast) {
+  if (lowLatency === fast) return;
+  lowLatency = fast;
+  if (drawing) cancelDrawing();
+  for (const d of dom.values()) d.wrap.remove();
+  dom.clear();
+  layout();
+}
+
 function createPageDom(p) {
   const wrap = document.createElement('div');
   wrap.className = 'page';
@@ -664,8 +675,8 @@ function createPageDom(p) {
   const ink = document.createElement('canvas');
   const live = document.createElement('canvas');
   live.className = 'live';
-  // كانفاس سريع للكتابة (أقل تأخير مع القلم)
-  try { live.getContext('2d', { desynchronized: true }); } catch { /* ignore */ }
+  // كانفاس سريع للكتابة (أقل تأخير مع القلم). في ملء الشاشة بنقفله: بعض كروت الشاشة بتعرضه أسود
+  try { live.getContext('2d', { desynchronized: lowLatency }); } catch { /* ignore */ }
   const label = document.createElement('div');
   label.className = 'page-label';
   wrap.append(bg, ink, live, label);
@@ -3237,16 +3248,27 @@ function setTheme(t) {
   saveSettings();
 }
 
+// إخفاء الأدوات والشريط اللي تحت عشان مساحة الكتابة تكبر (Tab)
+function toggleTools() {
+  const b = document.body;
+  if (b.classList.contains('present')) b.classList.toggle('show-tools');
+  else b.classList.toggle('focus');
+  setTimeout(() => { refreshVisibility(); scheduleRerez(); drawRuler(); }, 50);
+}
+
 function togglePresent() {
   const on = !document.body.classList.contains('present');
   document.body.classList.toggle('present', on);
+  document.body.classList.remove('show-tools');
+  rebuildPages(!on);
   if (on) { if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); }
   else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   setTimeout(fitZoom, 250);
 }
 document.addEventListener('fullscreenchange', () => {
   if (!document.fullscreenElement && document.body.classList.contains('present')) {
-    document.body.classList.remove('present');
+    document.body.classList.remove('present', 'show-tools');
+    rebuildPages(true);
     setTimeout(fitZoom, 200);
   }
 });
@@ -3367,6 +3389,7 @@ const actions = {
   'zoom-fit': fitZoom,
   'theme': () => setTheme(S.theme === 'dark' ? 'light' : 'dark'),
   'present': togglePresent,
+  'toggle-tools': toggleTools,
   'insert-image': () => $('#imageInput').click(),
   'sel-del': () => selActions.del(),
   'sel-dup': () => selActions.dup(),
@@ -3444,6 +3467,7 @@ document.addEventListener('keydown', (e) => {
     else if (S.sel) clearSelection();
     return;
   }
+  if (code === 'Tab' && !e.ctrlKey && !e.altKey) { e.preventDefault(); toggleTools(); return; }
   if (code === 'Space') { e.preventDefault(); if (!spaceHeld) { spaceHeld = true; updateCursor(); } return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel) { selActions.del(); return; }
   if (S.sel && e.key.startsWith('Arrow')) {

@@ -218,6 +218,12 @@ body.present #viewport { border-radius: 0; }
 #exitPresent { position: absolute; top: 12px; left: 12px; z-index: 30; padding: 8px 14px; opacity: .3; transition: opacity .2s; border-radius: 12px; }
 #exitPresent:hover { opacity: 1; }
 body.present #exitPresent { display: block !important; }
+body.present.show-tools #toolbar { display: block; position: fixed; top: 60px; right: 12px; bottom: 12px; z-index: 30; }
+body.focus #toolbar, body.focus #bottombar { display: none; }
+#toolsBtn { position: absolute; top: 12px; left: 190px; z-index: 30; padding: 8px 14px; opacity: .3; transition: opacity .2s; border-radius: 12px; display: none; }
+#toolsBtn:hover { opacity: 1; }
+body.present #toolsBtn { display: block; }
+body.present #exitPresent { left: 12px; }
 
 /* ===== المسطرة والمنقلة ===== */
 #overlayHost { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }

@@ -1,7 +1,7 @@
 {
   "name": "whiteboard",
   "productName": "BAM Board",
-  "version": "1.7.3",
+  "version": "1.7.4",
   "description": "BAM Board — سبورة بيضاء للويندوز",
   "main": "main.js",
   "author": "ahmedmelaik",
