@@ -7,7 +7,7 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 
-const PAGE_SIZES = { portrait: [1000, 1414], landscape: [1414, 1000], board: [3200, 2000] }; // نسبة A4 + صفحة كبيرة للخرايط الذهنية
+const PAGE_SIZES = { portrait: [1000, 1414], landscape: [1414, 1000], board: [3200, 2000], infinite: [1414, 2000] }; // نسبة A4 + صفحة كبيرة للخرايط الذهنية
 const UNITS_PER_CM = 1000 / 21; // عرض A4 = 21 سم
 const COLORS = ['#1a1a1a', '#ffffff', '#6b7280', '#dc2626', '#ea580c',
   '#f59e0b', '#facc15', '#16a34a', '#0d9488', '#0ea5e9',
@@ -50,7 +50,9 @@ const viewport = $('#viewport');
 /* ---------------- أدوات مساعدة ---------------- */
 const r1 = (v) => Math.round(v * 10) / 10;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const dims = (p) => PAGE_SIZES[p.orient] || PAGE_SIZES.portrait;
+// البورد المفتوحة: عرض ثابت وطول بيزيد كل ما تنزل
+const INF_W = 1414, INF_MIN = 2000, INF_STEP = 1000;
+const dims = (p) => (p.orient === 'infinite' ? [INF_W, Math.max(INF_MIN, p.h || INF_MIN)] : (PAGE_SIZES[p.orient] || PAGE_SIZES.portrait));
 const pageIndex = (p) => S.pages.indexOf(p);
 const curPage = () => S.pages[S.cur];
 const findPage = (id) => S.pages.find((p) => p.id === id);
@@ -104,7 +106,7 @@ function newPage(o = {}) {
     name: o.name || '',
     paper: o.paper || (ref ? ref.paper : 'plain'),
     color: o.color || (ref ? ref.color : '#ffffff'),
-    orient: o.orient || (ref ? ref.orient : 'portrait'),
+    orient: o.orient || (ref ? ref.orient : 'infinite'),
     objects: o.objects || [],
     bg: o.bg || null,
   };
@@ -734,17 +736,57 @@ function refreshVisibility() {
     }
     if (near && !d.active) activate(p, d);
     else if (!near && d.active) deactivate(d);
+    else if (near && p.orient === 'infinite' && !drawing && !selDrag) {
+      const wv = infWindow(p, d), h = dims(p)[1];
+      if ((wv.vt < d.oy && d.oy > 0) || (wv.vb > d.oy + d.wh && d.oy + d.wh < h)) activate(p, d);
+    }
   });
+  growNearBottom();
+}
+
+// لما تنزل لآخر البورد المفتوحة بتكبر لوحدها
+function growNearBottom() {
+  const vr = host.getBoundingClientRect();
+  let grew = false;
+  S.pages.forEach((p, i) => {
+    if (p.orient !== 'infinite' || (S.mode === 'flip' && i !== S.cur)) return;
+    const d = dom.get(p.id);
+    if (!d) return;
+    const r = d.wrap.getBoundingClientRect();
+    if (r.bottom < vr.bottom + vr.height * 0.6 && r.top < vr.bottom) { p.h = dims(p)[1] + INF_STEP; grew = true; }
+  });
+  if (grew) setTimeout(layout, 0);
+}
+function growFor(p, y) {
+  if (p.orient !== 'infinite') return;
+  const h = dims(p)[1];
+  if (y > h - 800) { p.h = Math.ceil((y + 1600) / INF_STEP) * INF_STEP; layout(); }
+}
+
+// البورد المفتوحة: الكانفاس بيغطي الجزء اللي قدامك بس (وشوية فوق وتحت)
+function infWindow(p, d) {
+  const [, h] = dims(p);
+  const vr = host.getBoundingClientRect(), r = d.wrap.getBoundingClientRect();
+  const k = h / (r.height || 1);
+  const vt = (vr.top - r.top) * k, vb = (vr.bottom - r.top) * k, m = Math.max(500, vb - vt);
+  const oy = clamp(Math.floor((vt - m) / 500) * 500, 0, h);
+  const ob = clamp(Math.ceil((vb + m) / 500) * 500, oy + 500, h);
+  return { oy, wh: Math.max(1, ob - oy), vt, vb };
 }
 
 function activate(p, d) {
   const [w, h] = dims(p);
+  let oy = 0, wh = h;
+  if (p.orient === 'infinite') ({ oy, wh } = infWindow(p, d));
   // الصفحة الكبيرة: بنحدد حجم الكانفاس عشان الذاكرة
-  const res = Math.min(resFactor(), Math.sqrt(MAX_CANVAS_PX / (w * h)));
+  const res = Math.min(resFactor(), Math.sqrt(MAX_CANVAS_PX / (w * wh)));
   for (const c of [d.bg, d.ink, d.live]) {
     c.width = Math.round(w * res);
-    c.height = Math.round(h * res);
+    c.height = Math.round(wh * res);
+    c.style.top = (oy / h * 100) + '%';
+    c.style.height = (wh / h * 100) + '%';
   }
+  d.oy = oy; d.wh = wh;
   d.res = res;
   d.dims = w + 'x' + h;
   d.active = true;
@@ -762,12 +804,12 @@ function deactivate(d) {
 // كانفاس الكتابة من غير ما نمسحه (عشان نضيف الخط الجديد بس)
 function inkCtx(d) {
   const ctx = d.ink.getContext('2d');
-  ctx.setTransform(d.res, 0, 0, d.res, 0, 0);
+  ctx.setTransform(d.res, 0, 0, d.res, 0, -(d.oy || 0) * d.res);
   return ctx;
 }
 function liveCtx(d) {
   const ctx = d.live.getContext('2d');
-  ctx.setTransform(d.res, 0, 0, d.res, 0, 0);
+  ctx.setTransform(d.res, 0, 0, d.res, 0, -(d.oy || 0) * d.res);
   return ctx;
 }
 
@@ -775,7 +817,7 @@ function ctxFor(canvas, d) {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.setTransform(d.res, 0, 0, d.res, 0, 0);
+  ctx.setTransform(d.res, 0, 0, d.res, 0, -(d.oy || 0) * d.res);
   return ctx;
 }
 
@@ -794,7 +836,12 @@ function renderInk(p, extra) {
   const d = dom.get(p.id);
   if (!d || !d.active) return;
   const ctx = ctxFor(d.ink, d);
-  for (const o of p.objects) if (!inkSkip || !inkSkip.has(o)) drawObj(ctx, o);
+  const cull = p.orient === 'infinite', y0 = d.oy || 0, y1 = y0 + (d.wh || 1e9);
+  for (const o of p.objects) {
+    if (inkSkip && inkSkip.has(o)) continue;
+    if (cull) { const b = bbox(o); if (b.b < y0 || b.t > y1) continue; }
+    drawObj(ctx, o);
+  }
   if (extra) drawObj(ctx, extra);
 }
 let inkSkip = null;
@@ -813,6 +860,27 @@ function clearLive(p) {
   const d = dom.get(p.id);
   if (d && d.active) { ctxFor(d.live, d); d.live.style.opacity = ''; }
 }
+
+// لما ترفع القلم: بننقل الخط اللي اترسم فعلاً من طبقة الكتابة للصفحة (نسخ صورة صغيرة بدل حساب الخط كله من الأول)
+function commitToInk(p, o) {
+  const d = dom.get(p.id);
+  if (!d || !d.active) return;
+  if (o.type !== 'stroke' || o.tool === 'brush' || !drawnLive) { addToInk(p, o); return; }
+  const b = bbox(o), res = d.res, oy = d.oy || 0;
+  const x = clamp(Math.floor(b.l * res) - 2, 0, d.live.width), y = clamp(Math.floor((b.t - oy) * res) - 2, 0, d.live.height);
+  const x2 = clamp(Math.ceil(b.r * res) + 2, 0, d.live.width), y2 = clamp(Math.ceil((b.b - oy) * res) + 2, 0, d.live.height);
+  if (x2 <= x || y2 <= y) return;
+  const ctx = d.ink.getContext('2d');
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (o.tool === 'highlighter') ctx.globalAlpha = 0.35;
+  ctx.drawImage(d.live, x, y, x2 - x, y2 - y, x, y, x2 - x, y2 - y);
+  ctx.restore();
+  // نجهّز شكل الخط النهائي بعدين لما الجهاز يفضى (عشان إعادة الرسم بعد كده)
+  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+  idle(() => strokeGeom(o));
+}
+let drawnLive = false;
 
 // بيضيف عنصر واحد على الصفحة من غير ما يعيد رسم الصفحة كلها
 function addToInk(p, o) {
@@ -919,7 +987,7 @@ function zoomCenter(factor) {
 function fitZoom() {
   const maxW = Math.max(...S.pages.map((p) => dims(p)[0]));
   let z = (host.clientWidth - 70) / maxW;
-  if (S.mode === 'flip') z = Math.min(z, (host.clientHeight - 80) / dims(curPage())[1]);
+  if (S.mode === 'flip' && curPage().orient !== 'infinite') z = Math.min(z, (host.clientHeight - 80) / dims(curPage())[1]);
   S.zoom = clamp(Math.min(z, 2), 0.2, 5);
   layout();
   setZoomLabel();
@@ -1040,7 +1108,8 @@ function clientToPage(cx, cy, p) {
   const d = dom.get(p.id);
   const r = pageRect(d);
   const [w, h] = dims(p);
-  return [(cx - r.left) / r.width * w, (cy - r.top) / r.height * h];
+  const wh = d.active ? d.wh : h, oy = d.active ? d.oy : 0;
+  return [(cx - r.left) / r.width * w, (cy - r.top) / r.height * wh + oy];
 }
 
 function pageScale(p) {
@@ -1071,6 +1140,7 @@ function cancelDrawing() {
 }
 
 function onDown(e, p) {
+  drawnLive = false;
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   if (S.penOnly && e.pointerType === 'touch') return;
   if (textEdit) { commitText(); return; }
@@ -1223,7 +1293,8 @@ function onUp(e, p, cancelled) {
     p.objects.push(o);
     pushUndo({ t: 'add', pid: p.id, obj: o });
     // الممحاة اترسمت على الصفحة أول بأول، والباقي بنضيفه لوحده
-    if (!(o.type === 'stroke' && o.tool === 'eraser')) addToInk(p, o);
+    if (!(o.type === 'stroke' && o.tool === 'eraser')) commitToInk(p, o);
+    growFor(p, bbox(o).b);
   } else {
     renderInk(p);
   }
@@ -1478,6 +1549,7 @@ function drawLiveStroke() {
     drawObj(liveCtx(d), part);
   }
   drawing.drawn = obj.pts.length;
+  drawnLive = true;
 }
 
 // دايرة الممحاة عنصر فوق الصفحة (أخف من إعادة رسم الكانفاس مع كل حركة)
@@ -1752,7 +1824,7 @@ function selectMove(e, p) {
     sx = Math.max(0.05, sx); sy = Math.max(0.05, sy);
     sd.fx = (px, py) => [ax + (px - ax) * sx, ay + (py - ay) * sy];
     sd.s = h.length === 2 ? (sx + sy) / 2 : sy;
-    dom.get(p.id).live.style.transform = `translate(${ax * (1 - sx) * sd.k}px, ${ay * (1 - sy) * sd.k}px) scale(${sx}, ${sy})`;
+    dom.get(p.id).live.style.transform = `translate(${ax * (1 - sx) * sd.k}px, ${(ay - (dom.get(p.id).oy || 0)) * (1 - sy) * sd.k}px) scale(${sx}, ${sy})`;
   }
 }
 
@@ -2106,6 +2178,13 @@ function idleSave() {
   else saveCurrent();
 }
 
+// الضغط على حالة الحفظ بيحفظ فوراً
+$('#saveState').addEventListener('click', async () => {
+  if (!dirty) { toast('السبورة محفوظة ✓'); return; }
+  await saveCurrent(true);
+  toast('اتحفظت ✓');
+});
+
 function setSaveState(st) {
   const el = $('#saveState');
   if (!el) return;
@@ -2117,14 +2196,14 @@ function serialize() {
   return {
     app: 'bam-board', v: 3, id: S.boardId, name: S.name, created: S.created, updated: S.updated, mode: S.mode,
     folder: S.folder || '', pinned: !!S.pinned,
-    pages: S.pages.map((p) => ({ name: p.name, paper: p.paper, color: p.color, orient: p.orient, objects: p.objects, ...(p.bg ? { bg: p.bg } : {}), ...(p.notes ? { notes: p.notes } : {}) })),
+    pages: S.pages.map((p) => ({ name: p.name, paper: p.paper, color: p.color, orient: p.orient, ...(p.orient === 'infinite' ? { h: dims(p)[1] } : {}), objects: p.objects, ...(p.bg ? { bg: p.bg } : {}), ...(p.notes ? { notes: p.notes } : {}) })),
   };
 }
 
 function boardThumb() {
   const p = S.pages[0];
   if (!p) return '';
-  try { return renderExport(p, 0.24, true).toDataURL('image/jpeg', 0.7); } catch { return ''; }
+  try { return renderExport(p, 0.24, true, p.orient === 'infinite' ? [0, 1000] : null).toDataURL('image/jpeg', 0.7); } catch { return ''; }
 }
 
 // بيحفظ السبورة الحالية فوراً (لو فيها تعديل)
@@ -2166,6 +2245,7 @@ function normalizePage(p) {
   return {
     id: uid++, name: p.name || '', paper, color,
     orient: PAGE_SIZES[p.orient] ? p.orient : 'portrait',
+    h: p.orient === 'infinite' ? Math.max(INF_MIN, +p.h || INF_MIN) : undefined,
     notes: p.notes || '',
     objects: Array.isArray(p.objects) ? p.objects : [],
     bg: p.bg && p.bg.src ? p.bg : null,
@@ -2244,19 +2324,33 @@ function downloadBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
-function renderExport(p, scale, withBg) {
-  const [w, h] = dims(p);
+// البورد المفتوحة بتتقسم لصفحات عرضية بمقاس A4 وقت التصدير (لحد آخر كتابة)
+function infSlices(p) {
+  let bottom = 0;
+  for (const o of p.objects) bottom = Math.max(bottom, bbox(o).b);
+  const out = [];
+  for (let y = 0; y < Math.max(bottom, 1); y += 1000) {
+    // الأجزاء الفاضية في النص مش بتطلع في الملف
+    if (y === 0 || p.objects.some((o) => { const b = bbox(o); return b.b > y && b.t < y + 1000; })) out.push([y, y + 1000]);
+  }
+  return out;
+}
+
+function renderExport(p, scale, withBg, range) {
+  const [w, fullH] = dims(p);
+  const [y0, y1] = range || [0, fullH];
+  const h = y1 - y0;
   const bg = document.createElement('canvas');
   bg.width = Math.round(w * scale); bg.height = Math.round(h * scale);
   const bctx = bg.getContext('2d');
-  bctx.setTransform(scale, 0, 0, scale, 0, 0);
-  drawPaper(bctx, withBg ? p.paper : 'plain', withBg || isDark(p.color) ? p.color : '#ffffff', w, h);
+  bctx.setTransform(scale, 0, 0, scale, 0, -y0 * scale);
+  drawPaper(bctx, withBg ? p.paper : 'plain', withBg || isDark(p.color) ? p.color : '#ffffff', w, y1);
   drawPageBg(bctx, p);
   const ink = document.createElement('canvas');
   ink.width = bg.width; ink.height = bg.height;
   const ictx = ink.getContext('2d');
-  ictx.setTransform(scale, 0, 0, scale, 0, 0);
-  for (const o of p.objects) drawObj(ictx, o);
+  ictx.setTransform(scale, 0, 0, scale, 0, -y0 * scale);
+  for (const o of p.objects) { if (range) { const b = bbox(o); if (b.b < y0 || b.t > y1) continue; } drawObj(ictx, o); }
   bctx.setTransform(1, 0, 0, 1, 0, 0);
   bctx.drawImage(ink, 0, 0);
   return bg;
@@ -2320,13 +2414,15 @@ async function doExport() {
       let doc = null;
       for (const i of idx) {
         const p = S.pages[i];
-        const cv = renderExport(p, p.orient === 'board' ? 1.2 : 2, withBg);
-        const fmt = p.orient === 'board' ? [1190, 744] : 'a4';
-        const ori = p.orient === 'board' ? 'landscape' : p.orient;
-        if (!doc) doc = new jsPDF({ orientation: ori, unit: 'pt', format: fmt, compress: true });
-        else doc.addPage(fmt, ori);
-        const pw = doc.internal.pageSize.getWidth(), ph = doc.internal.pageSize.getHeight();
-        doc.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, pw, ph, undefined, 'FAST');
+        for (const range of (p.orient === 'infinite' ? infSlices(p) : [null])) {
+          const cv = renderExport(p, p.orient === 'board' ? 1.2 : 2, withBg, range);
+          const fmt = p.orient === 'board' ? [1190, 744] : 'a4';
+          const ori = p.orient === 'board' || p.orient === 'infinite' ? 'landscape' : p.orient;
+          if (!doc) doc = new jsPDF({ orientation: ori, unit: 'pt', format: fmt, compress: true });
+          else doc.addPage(fmt, ori);
+          const pw = doc.internal.pageSize.getWidth(), ph = doc.internal.pageSize.getHeight();
+          doc.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, pw, ph, undefined, 'FAST');
+        }
       }
       doc.setProperties({ title: name });
       const bytes = new Uint8Array(doc.output('arraybuffer'));
@@ -2338,11 +2434,14 @@ async function doExport() {
       const used = new Set();
       for (const i of idx) {
         const p = S.pages[i];
-        const cv = renderExport(p, p.orient === 'board' ? 1.2 : 2, withBg);
-        let fname = idx.length === 1 ? name : `${name} - ${sanitize(p.name) || 'صفحة ' + (i + 1)}`;
-        while (used.has(fname)) fname += ` (${i + 1})`;
-        used.add(fname);
-        files.push({ name: `${fname}.${ext}`, data: await canvasBytes(cv, mime, 0.93) });
+        const ranges = p.orient === 'infinite' ? infSlices(p) : [null];
+        for (let k = 0; k < ranges.length; k++) {
+          const cv = renderExport(p, p.orient === 'board' ? 1.2 : 2, withBg, ranges[k]);
+          let fname = idx.length === 1 && ranges.length === 1 ? name : `${name} - ${sanitize(p.name) || 'صفحة ' + (i + 1)}${ranges.length > 1 ? ' - ' + (k + 1) : ''}`;
+          while (used.has(fname)) fname += ` (${i + 1})`;
+          used.add(fname);
+          files.push({ name: `${fname}.${ext}`, data: await canvasBytes(cv, mime, 0.93) });
+        }
       }
       const filters = [{ name: ext.toUpperCase(), extensions: [ext] }];
       saved = files.length === 1
@@ -2416,7 +2515,7 @@ async function newBoard() {
   const hadContent = S.pages.some((p) => p.objects.length);
   const ref = curPage();
   const now = Date.now();
-  loadData({ id: newId(), created: now, updated: now, name: defaultName(now), mode: S.mode, folder: histFolder && histFolder !== '*pin' ? histFolder : '', pages: [{ paper: ref ? ref.paper : 'plain', color: ref ? ref.color : '#ffffff', orient: 'portrait', objects: [] }] });
+  loadData({ id: newId(), created: now, updated: now, name: defaultName(now), mode: S.mode, folder: histFolder && histFolder !== '*pin' ? histFolder : '', pages: [{ paper: ref ? ref.paper : 'plain', color: ref ? ref.color : '#ffffff', orient: 'infinite', objects: [] }] });
   localStorage.setItem(LAST_KEY, S.boardId);
   $('#historyModal').classList.add('hidden');
   if (hadContent) toast('السبورة اللي فاتت اتحفظت في الهيستوري ✓', 2600);
@@ -2672,7 +2771,7 @@ async function restoreBackupData(data) {
     let thumb = '';
     try {
       const pg = normalizePage(board.pages[0] || {});
-      thumb = renderExport(pg, 0.24, true).toDataURL('image/jpeg', 0.7);
+      thumb = renderExport(pg, 0.24, true, pg.orient === 'infinite' ? [0, 1000] : null).toDataURL('image/jpeg', 0.7);
     } catch { /* ignore */ }
     await store.save({ id, name: board.name, created, updated: board.updated, pages: board.pages.length, thumb, folder: board.folder || '', pinned: !!board.pinned }, JSON.stringify(board));
     if (mine) updated++; else added++;
@@ -3184,9 +3283,10 @@ const actions = {
   },
   'move-up': () => movePage(-1),
   'move-down': () => movePage(1),
-  'clear-page': () => {
+  'clear-page': async () => {
     const p = curPage();
     if (!p.objects.length) return;
+    if (!(await confirmDialog('تمسح كل اللي مكتوب في الصفحة دي؟', 'امسح'))) return;
     if (S.sel) clearSelection();
     listChange(p, []);
     toast('تم مسح الصفحة — تقدر ترجعها بـ Ctrl+Z', 2500);
@@ -3296,7 +3396,7 @@ async function init() {
   setColor(st.color || S.color);
   setSize(st.size || S.size);
   const now = Date.now();
-  const blank = () => ({ id: newId(), created: now, updated: now, name: defaultName(now), pages: [{ paper: 'plain', color: '#ffffff', orient: 'portrait', objects: [] }] });
+  const blank = () => ({ id: newId(), created: now, updated: now, name: defaultName(now), pages: [{ paper: 'plain', color: '#ffffff', orient: 'infinite', objects: [] }] });
 
   // نقل الحفظ التلقائي القديم (نسخة 1.1) للهيستوري
   try {

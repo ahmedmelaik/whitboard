@@ -18,7 +18,7 @@
     <span class="sep"></span>
     <button class="btn icon" data-action="open" title="فتح ملف سبورة (Ctrl+O)"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>
     <button class="btn icon" data-action="save-project" title="حفظ نسخة من السبورة كملف"><svg viewBox="0 0 24 24"><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/></svg></button>
-    <span class="save-state" id="saveState" title="بيتحفظ تلقائي"></span>
+    <span class="save-state" id="saveState" title="اضغط عشان تحفظ دلوقتي"></span>
     <button class="btn rec-btn" data-action="record" id="recBtn" title="تسجيل الشرح فيديو بالصوت"><span class="rec-dot"></span><span>تسجيل</span></button>
     <div class="rec-pill hidden" id="recPill">
       <span class="rec-dot live"></span><span id="recTime">00:00</span>
@@ -282,7 +282,8 @@
       <div>
         <div class="field-title">اتجاه الصفحة</div>
         <div class="seg" id="orientSeg">
-          <button data-orient="portrait" class="active">A4 طولي</button>
+          <button data-orient="infinite" title="بورد مفتوحة بتكبر كل ما تنزل لتحت">بورد مفتوحة</button>
+          <button data-orient="portrait">A4 طولي</button>
           <button data-orient="landscape">A4 عرضي</button>
           <button data-orient="board" title="صفحة كبيرة للخرايط الذهنية والشرح الطويل">صفحة كبيرة</button>
         </div>

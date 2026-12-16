@@ -441,3 +441,5 @@ body.recording #viewport { box-shadow: 0 0 0 2px rgba(255, 77, 109, .6); }
 /* دايرة الممحاة */
 #eraserRing { position: fixed; left: 0; top: 0; display: none; pointer-events: none; z-index: 40; border-radius: 50%; border: 1.5px solid #8c7af2; background: rgba(255, 255, 255, .4); will-change: transform; }
 #eraserRing.obj { background: rgba(255, 120, 140, .25); }
+
+#saveState { cursor: pointer; }
