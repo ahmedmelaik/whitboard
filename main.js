@@ -410,6 +410,9 @@ if (!app.requestSingleInstanceLock()) {
   });
   migrateOldData();
   pendingOpen = boardArg(process.argv);
+  // اسم البرنامج وأيقونته في شريط المهام بتاعة BAM Board (مش Electron)
+  if (process.platform === 'win32') app.setAppUserModelId('com.ahmedmelaik.bamboard');
+
   app.whenReady().then(() => {
     // نسمح بالمايك للتسجيل
     const { session } = require('electron');

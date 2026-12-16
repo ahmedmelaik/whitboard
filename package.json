@@ -1,7 +1,7 @@
 {
   "name": "whiteboard",
   "productName": "BAM Board",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "BAM Board — سبورة بيضاء للويندوز",
   "main": "main.js",
   "author": "ahmedmelaik",
@@ -20,7 +20,7 @@
   "build": {
     "appId": "com.ahmedmelaik.bamboard",
     "productName": "BAM Board",
-    "copyright": "ahmedmelaik",
+    "copyright": "© 2026 BAM Board",
     "files": [
       "main.js",
       "preload.js",

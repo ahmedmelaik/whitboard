@@ -1,10 +1,10 @@
 // يضع الأيقونة وبيانات البرنامج داخل BAM Board.exe بدون الحاجة إلى wine
-// (يُستخدم فقط عند البناء من لينكس؛ على ويندوز يقوم electron-builder بذلك بنفسه)
+// (بيشتغل على لينكس وويندوز، لأن signAndEditExecutable مقفول عشان البناء ما يحتاجش أدوات توقيع)
 const path = require('path');
 const fs = require('fs');
 
 exports.default = async function afterPack(context) {
-  if (context.electronPlatformName !== 'win32' || process.platform === 'win32') return;
+  if (context.electronPlatformName !== 'win32') return;
   const ResEdit = await import('resedit');
   const PELibrary = await import('pe-library');
   const exe = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.exe`);
@@ -26,7 +26,8 @@ exports.default = async function afterPack(context) {
     vi.setStringValues({ lang: 1033, codepage: 1200 }, {
       FileDescription: 'BAM Board',
       ProductName: 'BAM Board',
-      CompanyName: 'ahmedmelaik',
+      CompanyName: 'BAM Board',
+      LegalCopyright: `© ${new Date().getFullYear()} BAM Board`,
       InternalName: 'BAM Board',
       OriginalFilename: 'BAM Board.exe',
     });
