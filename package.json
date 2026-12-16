@@ -1,7 +1,7 @@
 {
   "name": "whiteboard",
   "productName": "BAM Board",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "BAM Board — سبورة بيضاء للويندوز",
   "main": "main.js",
   "author": "ahmedmelaik",
@@ -71,8 +71,5 @@
         "releaseType": "release"
       }
     ]
-  },
-  "dependencies": {
-    "electron-updater": "^6.8.11"
   }
 }

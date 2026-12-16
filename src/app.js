@@ -838,6 +838,7 @@ function goToPage(i, smooth = true) {
   i = clamp(i, 0, S.pages.length - 1);
   const changed = i !== S.cur;
   if (changed && S.sel) clearSelection();
+  if (changed) saveSoon();
   S.cur = i;
   if (S.mode === 'flip') {
     layout(changed);
@@ -1075,7 +1076,7 @@ function onDown(e, p) {
   if (textEdit) { commitText(); return; }
   e.preventDefault();
   const i = pageIndex(p);
-  if (i !== S.cur) { S.cur = i; updatePageUI(); }
+  if (i !== S.cur) { S.cur = i; updatePageUI(); saveSoon(); }
 
   // زر الممحاة في أقلام التابلت، والزرار الجانبي حسب الإعداد
   let tool = (e.buttons & 32) ? 'eraser' : S.tool;
@@ -2090,12 +2091,16 @@ function changed(save = true) {
   $('[data-action=redo]').disabled = !S.redo.length;
   if (!save) return;
   dirty = true;
-  setSaveState('saving');
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(idleSave, 2000);
+  setSaveState('pending');
+  // الحفظ التلقائي كل 5 دقايق (وكمان لما تقلب صفحة أو تقفل البرنامج)
+  if (!saveTimer) saveTimer = setTimeout(idleSave, AUTOSAVE_MS);
 }
+const AUTOSAVE_MS = 5 * 60 * 1000;
+function saveSoon() { if (dirty) { clearTimeout(saveTimer); saveTimer = setTimeout(idleSave, 50); } }
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveSoon(); });
 // الحفظ بيستنى لحد ما تبطّل كتابة، عشان ما يقطعش الخط
 function idleSave() {
+  saveTimer = 0;
   if (drawing) { saveTimer = setTimeout(idleSave, 1200); return; }
   if (window.requestIdleCallback) requestIdleCallback(() => saveCurrent(), { timeout: 1500 });
   else saveCurrent();
@@ -2105,7 +2110,7 @@ function setSaveState(st) {
   const el = $('#saveState');
   if (!el) return;
   el.dataset.state = st;
-  el.textContent = st === 'saving' ? 'بيتحفظ...' : st === 'error' ? 'الحفظ فشل!' : 'اتحفظ ✓';
+  el.textContent = st === 'pending' ? 'هيتحفظ تلقائي' : st === 'saving' ? 'بيتحفظ...' : st === 'error' ? 'الحفظ فشل!' : 'اتحفظ ✓';
 }
 
 function serialize() {
@@ -2125,7 +2130,8 @@ function boardThumb() {
 // بيحفظ السبورة الحالية فوراً (لو فيها تعديل)
 let thumbCache = '', thumbAt = 0, thumbStale = false, thumbFor = '';
 async function saveCurrent(full = false) {
-  clearTimeout(saveTimer);
+  clearTimeout(saveTimer); saveTimer = 0;
+  if (dirty) setSaveState('saving');
   if (full && thumbStale) dirty = true;
   if (!dirty) return saving;
   if (saving) { await saving; if (!dirty) return; }

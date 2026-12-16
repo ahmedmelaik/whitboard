@@ -383,27 +383,6 @@ ipcMain.handle('hwr', async (_e, { strokes, lang, online, w, h }) => {
 
 ipcMain.on('set-title', (_e, title) => { if (win) win.setTitle(title); });
 
-/* ---------- التحديث التلقائي (من GitHub Releases) ---------- */
-let updater = null;
-function setupUpdater() {
-  // النسخة المحمولة ما بتتحدّثش لوحدها
-  if (!app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) return;
-  try {
-    ({ autoUpdater: updater } = require('electron-updater'));
-  } catch { return; }
-  updater.autoDownload = true;
-  updater.autoInstallOnAppQuit = true;
-  updater.on('update-downloaded', (info) => { if (win) win.webContents.send('update-ready', { version: info.version }); });
-  updater.on('error', (err) => console.error('update', err && err.message));
-  const check = () => updater.checkForUpdates().catch(() => {});
-  setTimeout(check, 8000);
-  setInterval(check, 4 * 60 * 60 * 1000);
-}
-ipcMain.on('update-install', () => {
-  if (!updater) return;
-  quitting = true;
-  updater.quitAndInstall(true, true);
-});
 ipcMain.handle('app-version', () => app.getVersion());
 
 /* ---------- نقل بيانات النسخة القديمة (اسمها كان Whiteboard) ---------- */
@@ -436,7 +415,6 @@ if (!app.requestSingleInstanceLock()) {
     const { session } = require('electron');
     session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(['media', 'microphone', 'audioCapture', 'fullscreen', 'clipboard-read', 'clipboard-sanitized-write'].includes(perm)));
     createWindow();
-    setupUpdater();
   });
   app.on('window-all-closed', () => app.quit());
 }

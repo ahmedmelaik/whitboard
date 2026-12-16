@@ -882,21 +882,6 @@ async function afterSync(r, manual) {
 }
 
 /* =========================================================
-   التحديث التلقائي
-   ========================================================= */
-
-if (window.native && window.native.onUpdateReady) {
-  window.native.onUpdateReady((info) => {
-    $('#updateText').textContent = `نسخة جديدة من BAM Board (${info.version}) جاهزة`;
-    $('#updateBar').classList.remove('hidden');
-  });
-}
-async function installUpdate() {
-  await flushSave();
-  window.native.installUpdate();
-}
-
-/* =========================================================
    ربط الأزرار
    ========================================================= */
 
@@ -923,8 +908,6 @@ Object.assign(actions, {
   'sync-pick': () => setSyncDir('pick'),
   'sync-now': () => runSync(true),
   'sync-off': () => setSyncDir(null),
-  'update-install': installUpdate,
-  'update-later': () => $('#updateBar').classList.add('hidden'),
 });
 
 for (const id of ['#graphModal', '#tableModal', '#recModal']) {

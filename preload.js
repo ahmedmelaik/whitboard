@@ -17,8 +17,6 @@ contextBridge.exposeInMainWorld('native', {
     set: (dir) => ipcRenderer.invoke('sync-set', dir),
     now: () => ipcRenderer.invoke('sync-now'),
   },
-  onUpdateReady: (fn) => ipcRenderer.on('update-ready', (_e, info) => fn(info)),
-  installUpdate: () => ipcRenderer.send('update-install'),
   version: () => ipcRenderer.invoke('app-version'),
   store: {
     list: () => ipcRenderer.invoke('store-list'),
