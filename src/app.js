@@ -669,7 +669,6 @@ function createPageDom(p) {
   wrap.append(bg, ink, live, label);
   live.addEventListener('pointerdown', (e) => onDown(e, p));
   live.addEventListener('pointermove', (e) => onMove(e, p));
-  if ('onpointerrawupdate' in window) live.addEventListener('pointerrawupdate', (e) => onRawMove(e, p));
   live.addEventListener('pointerup', (e) => onUp(e, p));
   live.addEventListener('pointercancel', (e) => onUp(e, p, true));
   live.addEventListener('pointerleave', () => { hideEraserCursor(); if (!drawing && !laser.down && !selDrag) { clearLive(p); if (S.sel && S.sel.pid === p.id) renderSelection(); } });
@@ -1175,40 +1174,14 @@ function onMove(e, p) {
   if (drawing.compass) { compassMove(e, p); scheduleLive(); return; }
   const o = drawing.obj;
   if (o.type === 'stroke') {
-    if (!drawing.raw) {
-      const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
-      for (const ev of (evs.length ? evs : [e])) addPoint(ev, p);
-      drawLiveStroke();
-      inkTrail(e, p);
-    }
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    for (const ev of (evs.length ? evs : [e])) addPoint(ev, p);
     if (drawing.hold && Math.hypot(e.clientX - drawing.hold.x, e.clientY - drawing.hold.y) > 6) armHold(e);
   } else {
     const [x, y] = clientToPage(e.clientX, e.clientY, p);
     constrainShape(o, x, y, e.shiftKey);
   }
   scheduleLive();
-}
-
-// ويندوز: الشاشة بترسم ذيل صغير للخط لحد مكان القلم بالظبط قبل الفريم الجاي (Delegated Ink)
-function inkTrail(e, p) {
-  const o = drawing && drawing.obj;
-  if (!navigator.ink || !o || o.type !== 'stroke' || o.tool === 'eraser' || o.tool === 'highlighter' || !e.isTrusted) return;
-  const d = dom.get(p.id);
-  if (!d.presenter) d.presenter = navigator.ink.requestPresenter({ presentationArea: d.live }).catch(() => null);
-  const dia = Math.max(1, strokeWidth(o) * pageScale(p));
-  const color = o.color;
-  d.presenter.then((pr) => { try { pr && pr.updateInkTrailStartPoint(e, { color, diameter: dia }); } catch { /* ignore */ } });
-}
-
-// أسرع من pointermove: النقطة بتترسم أول ما توصل من القلم من غير ما تستنى الفريم الجاي
-function onRawMove(e, p) {
-  if (!drawing || drawing.p !== p || !drawing.obj || drawing.obj.type !== 'stroke' || drawing.compass) return;
-  drawing.raw = true;
-  const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
-  for (const ev of (evs.length ? evs : [e])) addPoint(ev, p);
-  if (drawing.obj.tool === 'eraser') showEraserCursor(e, p);
-  drawLiveStroke();
-  inkTrail(e, p);
 }
 
 function constrainShape(o, x, y, shift) {
