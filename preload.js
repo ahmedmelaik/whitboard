@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('native', {
   displays: () => ipcRenderer.invoke('displays'),
   openUrl: (url) => ipcRenderer.send('open-url', url),
   hwr: (req) => ipcRenderer.invoke('hwr', req),
+  oauth: (url) => ipcRenderer.invoke('oauth', url),
+  oauthRedirect: 'http://127.0.0.1:47321/callback',
   sync: {
     get: () => ipcRenderer.invoke('sync-get'),
     set: (dir) => ipcRenderer.invoke('sync-set', dir),

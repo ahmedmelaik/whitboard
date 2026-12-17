@@ -396,6 +396,41 @@ ipcMain.on('set-title', (_e, title) => { if (win) win.setTitle(title); });
 
 ipcMain.handle('app-version', () => app.getVersion());
 
+/* ---------- الدخول بجوجل ----------
+   بنفتح صفحة جوجل في المتصفح، وبعد الدخول Supabase بيرجّع على سيرفر صغير هنا
+   (http://127.0.0.1:47321/callback?code=...) والكود بيرجع للواجهة تكمّل بيه. */
+const OAUTH_PORT = 47321;
+let oauthServer = null;
+const oauthPage = (ok) => `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>BAM Board</title>
+<body style="font-family:system-ui,Segoe UI,Tahoma;background:#0d0a19;color:#ece8ff;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
+<div style="text-align:center"><h1 style="font-size:28px">${ok ? 'دخلت ✓' : 'الدخول ما كملش'}</h1>
+<p style="color:#a59cc8">${ok ? 'ارجع لبرنامج BAM Board، وتقدر تقفل الصفحة دي.' : 'ارجع لبرنامج BAM Board وجرّب تاني.'}</p></div></body></html>`;
+ipcMain.handle('oauth', (_e, url) => new Promise((resolve) => {
+  if (!/^https?:\/\/[^/?#]+\/auth\/v1\/authorize\?/i.test(url)) return resolve({ error: 'رابط غلط' });
+  if (oauthServer) { try { oauthServer.close(); } catch { /* ignore */ } oauthServer = null; }
+  const http = require('http');
+  let done = false;
+  const finish = (r) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    setTimeout(() => { try { server.close(); } catch { /* ignore */ } if (oauthServer === server) oauthServer = null; }, 1000);
+    if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+    resolve(r);
+  };
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname !== '/callback') { res.writeHead(404); res.end(); return; }
+    const code = u.searchParams.get('code');
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(oauthPage(!!code));
+    finish(code ? { code } : { error: u.searchParams.get('error_description') || 'الدخول اتلغى' });
+  });
+  const timer = setTimeout(() => finish({ error: 'الوقت خلص، جرّب تاني' }), 5 * 60 * 1000);
+  server.on('error', () => finish({ error: 'البورت 47321 مشغول، اقفل أي نسخة تانية من البرنامج وجرّب تاني' }));
+  server.listen(OAUTH_PORT, '127.0.0.1', () => { oauthServer = server; shell.openExternal(url); });
+}));
+
 /* ---------- نقل بيانات النسخة القديمة (اسمها كان Whiteboard) ---------- */
 function migrateOldData() {
   try {

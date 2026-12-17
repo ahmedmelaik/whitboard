@@ -8,3 +8,4 @@ input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 
 button { margin-top: 16px; padding: 10px 18px; border: 0; border-radius: 10px; background: #dc2626; color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; }
 button:disabled { opacity: .5; } #msg { margin-top: 12px; min-height: 1.5em; } #msg.ok { color: #4ade80; } #msg.err { color: #f87171; }
 .en { direction: ltr; text-align: left; margin-top: 40px; border-top: 1px solid #3a2f63; padding-top: 20px; }
+button.google { background: #fff; color: #1f1f1f; border: 1px solid #dadce0; margin-top: 0; }
