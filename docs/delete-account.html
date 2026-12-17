@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BAM Board — حذف الحساب / Delete account</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>حذف حساب BAM Board</h1>
+  <p class="muted">BAM Board — Delete your account</p>
+  <p>تقدر تحذف حسابك من جوه البرنامج نفسه: زرار الحساب ← <b>حذف الحساب نهائياً</b>. ولو مش معاك البرنامج، ادخل بإيميلك والباسورد هنا.</p>
+  <p>اللي بيتمسح نهائياً: الحساب (الإيميل والباسورد) وكل السبورات اللي على الحساب. مفيش حاجة بتتحفظ بعد الحذف. السبورات اللي على أجهزتك نفسها بتفضل عليها.</p>
+  <div class="card">
+    <label for="email">الإيميل / Email</label>
+    <input id="email" type="email" dir="ltr" autocomplete="email">
+    <label for="pass">الباسورد / Password</label>
+    <input id="pass" type="password" dir="ltr" autocomplete="current-password">
+    <button id="go">احذف الحساب نهائياً / Delete account</button>
+    <div id="msg"></div>
+  </div>
+  <p class="muted">نسيت الباسورد؟ من البرنامج دوس "نسيت الباسورد؟" وهتجيلك رسالة لتغييره، وبعدين ارجع هنا.</p>
+  <div class="en">
+    <h2>Delete your BAM Board account</h2>
+    <p>In the app: Account button → <b>Delete account permanently</b>. Or sign in above with your email and password and press Delete. This permanently deletes your account (email, password) and every board stored in your account. Nothing is kept after deletion. Boards saved locally on your own devices stay there.</p>
+    <p><a href="privacy.html">Privacy policy</a></p>
+  </div>
+</main>
+<script src="config.js"></script>
+<script>
+const cfg = window.BAM_CLOUD || {};
+const base = (cfg.url || '').replace(/\/+$/, '');
+const $ = (s) => document.querySelector(s);
+const msg = (t, cls) => { $('#msg').textContent = t; $('#msg').className = cls || ''; };
+async function call(path, { method = 'GET', body, token } = {}) {
+  const res = await fetch(base + path, { method, headers: Object.assign({ apikey: cfg.key, 'Content-Type': 'application/json' }, (token || /^eyJ/.test(cfg.key)) ? { Authorization: 'Bearer ' + (token || cfg.key) } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await res.text();
+  let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!res.ok) throw new Error((data && (data.error_description || data.msg || data.message || data.error)) || res.status);
+  return data;
+}
+$('#go').onclick = async () => {
+  const email = $('#email').value.trim(), password = $('#pass').value;
+  if (!email || !password) return msg('اكتب الإيميل والباسورد / Enter email and password', 'err');
+  if (!confirm('متأكد؟ الحساب وكل السبورات اللي عليه هتتمسح نهائياً.\nAre you sure? This cannot be undone.')) return;
+  $('#go').disabled = true;
+  try {
+    msg('...');
+    const s = await call('/auth/v1/token?grant_type=password', { method: 'POST', body: { email, password } });
+    const uid = s.user.id, token = s.access_token;
+    for (let i = 0; i < 50; i++) {
+      const files = await call('/storage/v1/object/list/boards', { method: 'POST', token, body: { prefix: uid, limit: 1000, offset: 0 } });
+      if (!files || !files.length) break;
+      await call('/storage/v1/object/boards', { method: 'DELETE', token, body: { prefixes: files.map((f) => uid + '/' + f.name) } });
+      if (files.length < 1000) break;
+    }
+    await call('/rest/v1/rpc/delete_my_account', { method: 'POST', token, body: {} });
+    msg('الحساب اتحذف نهائياً ✓ / Your account has been deleted.', 'ok');
+  } catch (err) {
+    msg((/invalid login/i.test(err.message) ? 'الإيميل أو الباسورد غلط / Wrong email or password' : 'حصلت مشكلة / Error: ' + err.message), 'err');
+  } finally { $('#go').disabled = false; }
+};
+if (!base) { $('#go').disabled = true; msg('الحسابات لسه مش متفعّلة / Accounts are not enabled yet', 'err'); }
+</script>
+</body>
+</html>

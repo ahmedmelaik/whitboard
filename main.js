@@ -117,7 +117,9 @@ ipcMain.handle('store-load', (_e, id) => {
 
 ipcMain.handle('store-save', (_e, { meta, text }) => {
   ensureDir();
-  meta = { ...meta, mtime: Date.now() };
+  // _keep: السبورة جاية من حساب BAM Board ومعاها وقت تعديلها الأصلي
+  meta = { ...meta, mtime: meta._keep && meta.mtime ? meta.mtime : Date.now() };
+  delete meta._keep;
   writeAtomic(path.join(BOARDS_DIR(), safeId(meta.id) + '.board'), text);
   const idx = readIndex().filter((m) => m.id !== meta.id);
   idx.push(meta);
