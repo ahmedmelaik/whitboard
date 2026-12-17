@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('native', {
   saveFile: (defaultName, filters, data) => ipcRenderer.invoke('save-file', { defaultName, filters, data }),
+  saveShot: (name, data) => ipcRenderer.invoke('save-shot', { name, data }),
   saveFiles: (files) => ipcRenderer.invoke('save-files', { files }),
   openFile: (opts) => ipcRenderer.invoke('open-file', opts),
   setTitle: (t) => ipcRenderer.send('set-title', t),

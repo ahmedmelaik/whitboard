@@ -267,6 +267,15 @@ ipcMain.handle('save-file', async (_e, { defaultName, filters, data }) => {
   return { ok: true, path: filePath };
 });
 
+// لقطة الشاشة بتتحفظ لوحدها في فولدر الصور
+ipcMain.handle('save-shot', async (_e, { name, data }) => {
+  const dir = path.join(app.getPath('pictures'), 'BAM Board');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, Buffer.from(data));
+  return { ok: true, path: file };
+});
+
 ipcMain.handle('save-files', async (_e, { files }) => {
   const { canceled, filePaths } = await dialog.showOpenDialog(win, {
     title: 'اختار الفولدر اللي هتتحفظ فيه الصور',
