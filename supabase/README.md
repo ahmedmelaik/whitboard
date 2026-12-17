@@ -22,7 +22,7 @@
    - المفتاحين دول **عامّين** ومسموح يتحطوا في البرنامج (الحماية من قواعد RLS في setup.sql).
    - ⚠️ **ما تبعتش** الـ `secret` key ولا `service_role` ولا باسورد الداتابيز لأي حد.
 
-5. **صفحات جوجل بلاي** (سياسة الخصوصية وحذف الحساب) في فولدر `docs/`. بتتفعّل من GitHub: الريبو ← **Settings** ← **Pages** ← Branch: `main` و Folder: `/docs` ← Save.
+5. **صفحات جوجل بلاي** (سياسة الخصوصية وحذف الحساب) في فولدر `docs/`. بتتفعّل من GitHub: الريبو ← **Settings** ← **Pages** ← Branch: `whiteboard-app` و Folder: `/docs` ← Save.
    - سياسة الخصوصية: `https://ahmedmelaik.github.io/whitboard/privacy.html`
    - حذف الحساب: `https://ahmedmelaik.github.io/whitboard/delete-account.html`
 
