@@ -10,17 +10,22 @@
    - من القايمة الشمال: **SQL Editor** ← **New query**.
    - انسخ كل اللي في [`setup.sql`](setup.sql) والزقه ← **Run**. لازم يطلع `Success`.
 
-3. **إعدادات الإيميل**
-   - **Authentication** ← **URL Configuration** ← **Site URL** = `https://ahmedmelaik.github.io/whitboard/` ← Save.
-     (ده الرابط اللي بيفتح بعد ما حد يأكّد إيميله.)
-   - تأكيد الإيميل شغال من الأول (**Authentication** ← **Sign In / Providers** ← Email ← **Confirm email**). سيبه شغال.
-     ملحوظة: الخطة المجانية بتبعت عدد قليل من رسايل الإيميل في الساعة. لو احتجت أكتر بعدين، نربط SMTP (زي Resend أو Brevo).
+3. **الدخول بجوجل** (البرنامج بيستخدم حساب جوجل بس، من غير تسجيل بإيميل وباسورد)
+   - ادخل [console.cloud.google.com](https://console.cloud.google.com) ← اعمل مشروع جديد اسمه `BAM Board`.
+   - **Google Auth Platform** ← **Branding**: اسم التطبيق `BAM Board`، وإيميلك للدعم والتواصل. **Audience**: External، وبعدين **Publish app** (عشان أي حساب جوجل يقدر يدخل، مش حسابات التجربة بس).
+   - **Clients** ← **Create client** ← النوع **Web application** ← في **Authorized redirect URIs** حط:
+     `https://srvvthpqljctugzryvuo.supabase.co/auth/v1/callback` ← Create، وانسخ **Client ID** و **Client secret**.
+   - في Supabase: **Authentication** ← **Sign In / Providers** ← **Google** ← شغّله، والزق Client ID و Client secret ← Save.
+   - ممكن كمان تقفل **Email** من نفس الصفحة عشان محدش يعمل حساب بإيميل وباسورد.
 
-4. **ابعتلي المفتاحين**
-   - **Project Settings** ← **API Keys**: انسخ **Publishable key** (بيبدأ بـ `sb_publishable_`).
-   - **Project Settings** ← **Data API** (أو الصفحة الرئيسية للمشروع): انسخ **Project URL** (شكله `https://xxxx.supabase.co`).
-   - المفتاحين دول **عامّين** ومسموح يتحطوا في البرنامج (الحماية من قواعد RLS في setup.sql).
-   - ⚠️ **ما تبعتش** الـ `secret` key ولا `service_role` ولا باسورد الداتابيز لأي حد.
+4. **روابط الرجوع بعد الدخول**
+   - Supabase ← **Authentication** ← **URL Configuration**:
+     - **Site URL** = `https://ahmedmelaik.github.io/whitboard/`
+     - **Redirect URLs** ← Add URL، ضيف الاتنين دول:
+       - `http://127.0.0.1:47321/**` (برنامج الويندوز: المتصفح بيرجع للبرنامج على البورت ده)
+       - `https://ahmedmelaik.github.io/whitboard/**` (صفحة حذف الحساب)
+     - نسخة الأندرويد هتحتاج رابط تالت خاص بيها (deep link) لما تتعمل.
+   - ملحوظة: صفحة جوجل هتكتب "to continue to srvvthpqljctugzryvuo.supabase.co". ده عادي، وتغييره لاسم BAM Board محتاج دومين خاص (Supabase مدفوع).
 
 5. **صفحات جوجل بلاي** (سياسة الخصوصية وحذف الحساب) في فولدر `docs/`. بتتفعّل من GitHub: الريبو ← **Settings** ← **Pages** ← Branch: `whiteboard-app` و Folder: `/docs` ← Save.
    - سياسة الخصوصية: `https://ahmedmelaik.github.io/whitboard/privacy.html`
