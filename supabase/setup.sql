@@ -14,6 +14,10 @@ create table if not exists public.boards (
 
 alter table public.boards enable row level security;
 
+-- المشاريع الجديدة على Supabase مش بتدي صلاحيات تلقائي للجداول الجديدة
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.boards to authenticated;
+
 drop policy if exists "boards: own rows" on public.boards;
 create policy "boards: own rows" on public.boards
   for all to authenticated
